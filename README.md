@@ -18,7 +18,7 @@
 ~/.claude 里的会话记录 → panel.py（套 demo.html 渲成图） → USB 网口 → Kindle 上的 fbink 画出来
 ```
 
-- `panel.py` 每 5 秒读一次 `~/.claude/sessions/*.json` 和会话记录，画面变了才用无界面 Chrome 渲一张新图，在 `192.168.15.201:8015` 上提供，这个地址只在 USB 网口上有。
+- `panel.py` 每 5 秒读一次 `~/.claude/sessions/*.json` 和会话记录，会话状态一变就用无界面 Chrome 渲一张新图，时间和「正在跑什么」平时 2 分钟才更新一次（墨水屏刷新次数有限），在 `192.168.15.201:8015` 上提供，这个地址只在 USB 网口上有。
 - Kindle 用系统自带的开关（`com.lab126.volumd useUsbForNetwork`）把 USB 口从 U 盘切成网卡，并给 Mac 自动分配地址。不需要第三方 usbnet 包，Mac 也不用改网络设置。
 
 ## 需要什么

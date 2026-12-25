@@ -14,6 +14,7 @@ STUCK_MIN = 10      # 忙着、手上没活、这么久没新动静 → 可能�
 KID_QUIET_MIN = 15  # 子 agent 这么久没动静就不算在跑
 DONE_KEEP_H = 3     # 停下来超过这么久就不再列
 DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变睡猫时钟
+CALM_SEC = 120      # 平时多久刷一次屏（墨水屏刷新次数有限）；会话状态变了不等，马上刷
 state = {'v': '', 'png': b'', 'off': b'', 'ok': 0}
 cards = {}          # 画面版本 → [[会话号, 左, 上, 右, 下]]，点 Kindle 时用来认是哪张卡
 
@@ -225,17 +226,23 @@ def serve():
 def main():
     threading.Thread(target=serve, daemon=True).start()
     state['off'] = shoot(page([], off=True))[0]
-    last = None
+    last = seen = None
     while True:
         try:
-            html = page(collect())
-            key = hashlib.md5(html.encode()).hexdigest()
-            if key != last:
-                png, pos = shoot(html)
-                cards[key] = pos
-                for old in list(cards)[:-20]: del cards[old]
-                state['png'], state['v'] = png, key
-                last = key
+            rows = collect()
+            # 这些变了就马上刷：会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
+            now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'),
+                   sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
+            if now != seen:
+                html = page(rows)
+                key = hashlib.md5(html.encode()).hexdigest()
+                if key != last:
+                    png, pos = shoot(html)
+                    cards[key] = pos
+                    for old in list(cards)[:-20]: del cards[old]
+                    state['png'], state['v'] = png, key
+                    last = key
+                seen = now
             state['ok'] = time.time()
         except Exception as e:      # 模板改坏或渲染失败：保留上一张，继续跑
             print(time.strftime('%T'), repr(e), flush=True)

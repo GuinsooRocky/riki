@@ -80,6 +80,7 @@ night() {  # 连不上 Mac：睡猫。插着电就走时钟，拔了线不走，
     now=$(($(date +%s) + $(cat $D/offset 2>/dev/null || echo 0)))
     m=$(date -u -d @$now +%H:%M)
     [ "$m" = "$MIN" ] && return
+    [ -n "$MIN" ] && case $m in *[13579]) return;; esac    # 时钟 2 分钟走一次，省屏
     [ -n "$MIN" ] && case $m in *:00) draw $D/off.png full;; esac    # 每小时全闪一次清残影
     MIN=$m
     w=$(date -u -d @$now +%u | sed 's/1/一/;s/2/二/;s/3/三/;s/4/四/;s/5/五/;s/6/六/;s/7/日/')
