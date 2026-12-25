@@ -280,7 +280,7 @@ def reveal(sid):
         print(time.strftime('%T'), '点了', s.get('name'), '→', m[1] if m else '不在 iTerm 里', flush=True)
 
 
-APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music', 'lark': 'com.electron.lark'}
+APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music'}
 
 
 def press(key):
