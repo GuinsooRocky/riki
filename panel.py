@@ -201,6 +201,20 @@ end tell'''], capture_output=True, text=True, timeout=5)
     return sorted(rows, key=lambda r: (tabs.index(r['tty']) if r['tty'] in tabs else 99, r['id']))
 
 
+music = {'on': None}  # 正在放=True，停着=False，读不到=None（按钮写「播放/暂停」）
+wake = threading.Event()    # 按了播放键就叫醒主循环，不等下一个 5 秒
+
+
+def playing():
+    """Mac 上现在有没有在放。只有系统自带的程序读得到，所以借 osascript。"""
+    try:
+        r = subprocess.run(['osascript', '-l', 'JavaScript', '-e', """ObjC.import('Foundation');
+$.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+'' + $.NSClassFromString('MRNowPlayingRequest').localIsPlaying"""], capture_output=True, text=True, timeout=3)
+    except subprocess.TimeoutExpired: return music['on']
+    return {'true': True, 'false': False}.get(r.stdout.strip())
+
+
 def page(rows, off=False):
     """拿 demo.html 当模板，把示例数据换成真的。全都完成有一会儿了 → 睡猫时钟。"""
     h = open(f'{HERE}/demo.html', encoding='utf8').read()
@@ -211,7 +225,7 @@ def page(rows, off=False):
     h = h.replace('13:20', '&nbsp;' if off else d.strftime('%H:%M'))
     h = re.sub(r'\d+ 月 \d+ 日 周.', '&nbsp;' if off else
                f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}', h)
-    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'warn': mem['warn']}], ensure_ascii=False).replace('<', '\\u003c')
+    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'warn': mem['warn'], 'playing': music['on']}], ensure_ascii=False).replace('<', '\\u003c')
     h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
     if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
     return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
@@ -289,6 +303,8 @@ def press(key):
         subprocess.run(['open', '-b', APPS['music']])   # 网易云没开时，播放键会把苹果的「音乐」叫出来，所以先开网易云
     elif key == 'play':
         ctypes.CDLL('/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote').MRMediaRemoteSendCommand(2, None)
+        time.sleep(0.8)     # 等播放器真的停下或放起来，再去读
+        wake.set()
     else:
         app = APPS[key]
         r = subprocess.run(['osascript', '-l', 'JavaScript', '-e', f"""ObjC.import('AppKit');
@@ -347,9 +363,9 @@ def main():
     seen = off = None
     while True:
         try:
-            rows = collect()
-            # 这些变了就马上刷：会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
-            now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'),
+            rows, music['on'] = collect(), playing()
+            # 这些变了就马上刷：放没放音乐、会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
+            now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'), music['on'],
                    sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
             if now != seen:
                 html = page(in_tab_order(rows))
@@ -370,7 +386,8 @@ def main():
                 off = now[1]
         except Exception as e:      # 模板改坏或渲染失败：保留上一张，继续跑
             print(time.strftime('%T'), repr(e), flush=True)
-        time.sleep(5)
+        wake.wait(5)
+        wake.clear()
 
 
 if __name__ == '__main__':

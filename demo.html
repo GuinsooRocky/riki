@@ -60,16 +60,16 @@ const s=(st,name,text,min)=>({st,name,text,min});
 const W1=s('wait','blog','要你确认：运行 git push origin main',6),W2=s('wait','shop','问你：这批改动分一个 PR 还是两个？',2),
 R1={...s('run','shop','改 LoginForm.tsx',4),kids:3},R2=s('run','api','跑测试',11),R3=s('run','game','读 index.html',1),
 S1=s('stuck','crawler','抓网页，12 min 没动静',19),D1=s('done','site','首页配色改好了，三个页面都换成新变量',3),E1=s('err','docs','接口报错 529：服务繁忙',5);
-const KEYS=[['wechat','微信'],['music','网易云'],['play','播放/暂停']];
+const KEYS=[['wechat','微信'],['music','音乐'],['play','播放/暂停']];
 const SCENES=[
  {cap:'只有 1 个会话',list:[W1]},
  {cap:'只有 1 个会话，话比较长',list:[s('wait','草稿自动保存与恢复','问你：离开编辑页时先不提示，把已出的结果记在草稿里，回来还能接着用；另外三处文案已经改好，等合并',2)]},
  {cap:'平时：2 个会话，1 个在等你',list:[W1,R1]},
- {cap:'有一个报错停了',list:[E1,D1,R2]},
- {cap:'会话多：6 个，两个在等你',list:[R1,W2,R2,D1,W1,S1]},
+ {cap:'有一个报错停了',playing:true,list:[E1,D1,R2]},
+ {cap:'会话多：6 个，两个在等你',playing:true,list:[R1,W2,R2,D1,W1,S1]},
  {cap:'更多：9 个，放不下的只写个数',list:[R1,W2,R2,D1,W1,S1,R3,s('run','docs','搜索资料',7),s('run','cli','改 README.md',2)]},
  {cap:'3 个会话，都不用管',list:[R1,R2,D1]},
- {cap:'没有会话在跑：睡猫时钟',list:[]},
+ {cap:'没有会话在跑：睡猫时钟',playing:false,list:[]},
  {cap:'没连上 Mac',list:[],off:true}];
 // 状态图标，14×14 格，一格 = 3 个真实像素
 const ICON={
@@ -94,7 +94,7 @@ function draw(el,sc){
   const show=l.filter(x=>keep.has(x));
   mid='<div class="list">'+show.map(x=>card(x,isBig(x))).join('')+(l.length>show.length?`<div class="more">还有 ${l.length-show.length} 个没列出</div>`:'')+'</div>'}
  const top=!l.length?'':`<div class="top"><b>13:20</b><div class="cnt"><span>${icon('wait')}${w.length}</span><span>${icon('done')}${l.length-w.length-r.length}</span><span>${icon('run')}${r.length}</span></div>${sc.warn?`<span>${esc(sc.warn)}</span>`:''}</div>`;
- el.innerHTML=top+mid+(sc.off?'':`<div class="keys">${KEYS.map(([id,k])=>`<div class="k" data-id="${id}">${k}</div>`).join('')}</div>`);
+ el.innerHTML=top+mid+(sc.off?'':`<div class="keys">${KEYS.map(([id,k])=>`<div class="k" data-id="${id}">${id=='play'&&sc.playing!=null?(sc.playing?'暂停':'播放'):k}</div>`).join('')}</div>`);
  // 正文 1 行还是 2 行定卡片高度；被挤矮了就只留放得下的行数，避免切掉半行字
  const two=[...el.querySelectorAll('.two')];
  const lines=two.map(t=>Math.min(2,Math.round(t.scrollHeight/18)));

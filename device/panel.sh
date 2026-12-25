@@ -29,7 +29,8 @@ if [ "$1" = tap ]; then   # 由面板拉起：手指按下就把坐标报给 Mac
     eval "$(echo "$ev" | awk '$5!="0003"{next} $6=="0035"{print "X=$((0x" $7 "))"} $6=="0036"{print "Y=$((0x" $7 "))"} $6=="0039"&&$7!="ffff"{print "DOWN=1"}')"
     v=$(cat /tmp/riki.shown 2>/dev/null)
     [ -n "$DOWN" ] && [ -n "$v" ] || continue
-    wget -q -T 4 -O /dev/null "$MAC/tap/$v/$X/$Y"
+    wget -q -T 4 -O /dev/null "$MAC/tap/$v/$X/$Y" 2>/dev/null || continue
+    { sleep 3; pkill -f '^sleep 8$'; } &    # 点中了：等 Mac 画好新图，叫醒面板马上取，不等满 8 秒
   done
   exit
 fi
