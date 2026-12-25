@@ -11,24 +11,24 @@ h1{font-size:24px;line-height:32px;font-weight:400}
 figcaption{margin-bottom:8px;text-align:center}
 .body{background:#1c1c1c;border-radius:16px;padding:18px 18px 44px;width:393px}
 /* 屏幕按 Paperwhite 3 的 1072×1448 画，1 格 = 3 个真实像素 */
-.scr{width:357px;height:482px;background:#fff;color:#000;position:relative;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+.scr{font-size:14px;line-height:18px;width:357px;height:482px;background:#fff;color:#000;position:relative;display:flex;flex-direction:column;overflow:hidden;user-select:none}
 .top{height:38px;padding:0 10px;display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid #000;flex:none}
-.top b,.big b,.top b{font-size:24px;line-height:24px}
+.top b{font-size:24px;line-height:24px}
 .list{flex:1;min-height:0;padding:6px 8px;display:flex;flex-direction:column;gap:5px}
 .c{border:2px solid #000;padding:4px 10px;display:flex;flex-direction:column;overflow:hidden;flex:0 1 auto}
-/* 大卡：等你、完成。正文最多 2 行，高度跟内容走：1 行 76，2 行 96，挤的时候最矮压到 62 */
-.c.big{min-height:62px;padding:6px 12px;justify-content:center}.c.big.wait,.c.big.err,.c.big.done{border-width:0;padding:8px 14px}.c.big .row{flex:none}
-.c.sm{flex-basis:56px;min-height:42px;justify-content:center}
+/* 大卡：等你、完成。正文最多 2 行，高度跟内容走：1 行 68，2 行 86，挤的时候最矮压到 56。字号：黑卡白卡都是 14 */
+.c.big{min-height:56px;padding:6px 12px;justify-content:center}.c.big.wait,.c.big.err,.c.big.done{border-width:0;padding:8px 14px}.c.big .row{flex:none}
+.c.sm{flex-basis:58px;min-height:46px;justify-content:center}
 .c.wait,.c.err,.c.done{background:#000;color:#fff}.c.wait .tag,.c.err .tag{background:#fff;color:#000;padding:0 6px}.c.stuck{border-style:dashed}
 .row{display:flex;justify-content:space-between;gap:8px;align-items:center}
 .row>*:first-child,.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .row>*:last-child{flex:none}
-.big b{font-size:20px;line-height:24px}
-.two{min-height:0;margin-top:4px;font-size:16px;line-height:20px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical}
-.wall .c{cursor:pointer}.keys{flex:none;height:46px;display:flex;border-top:3px solid #000}.k{flex:1;display:flex;align-items:center;justify-content:center;font-size:16px}.k+.k{border-left:2px solid #000}
-.scr .c,.k{cursor:pointer}.hit{filter:invert(1)}
+.big b{font-weight:400}
+.two{min-height:0;margin-top:4px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical}
+.wall .c{cursor:pointer}.keys{flex:none;height:46px;display:flex;border-top:3px solid #000}.k{flex:1;display:flex;align-items:center;justify-content:center}.k+.k{border-left:2px solid #000}
+.scr .c,.k{cursor:pointer}
 
-.more{text-align:center;height:16px;flex:none}
+.more{text-align:center;height:18px;flex:none}
 .night{flex:1;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;padding:26px 0 22px}
 .nc{font-size:96px;line-height:96px}.night p{font-size:24px;line-height:28px}.night svg{width:342px;height:228px;margin:6px 0 10px;fill:#fff;shape-rendering:crispEdges}
 body.shot{padding:0;background:#fff}body.shot .intro,body.shot h1,body.shot figcaption{display:none}
@@ -65,7 +65,7 @@ const SCENES=[
  {cap:'平时：2 个会话，1 个在等你',list:[W1,R1]},
  {cap:'有一个报错停了',list:[E1,D1,R2]},
  {cap:'会话多：6 个，两个在等你',list:[R1,W2,R2,D1,W1,S1]},
- {cap:'底部加 4 个按钮（功能待定）',list:[R1,W2,R2,D1,W1,S1],keys:['按钮 1','按钮 2','按钮 3','按钮 4']},
+ {cap:'底部加 4 个按钮（推荐，待定）',list:[R1,W2,R2,D1,W1,S1],keys:['收起完成','新会话','截图','锁屏']},
  {cap:'更多：9 个，放不下的只写个数',list:[R1,W2,R2,D1,W1,S1,R3,s('run','docs','搜索资料',7),s('run','cli','改 README.md',2)]},
  {cap:'3 个会话，都不用管',list:[R1,R2,D1]},
  {cap:'没有会话在跑：睡猫时钟',list:[]},
@@ -79,22 +79,22 @@ function draw(el,sc){
  let mid;
  if(sc.off||!l.length)mid=`<div class="night"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':'没有会话在跑'}</p></div>`;
  else{const show=[];let h=0;
-  // 放得下几张列几张：大卡至少 62 高，小卡 42，间隔 5
-  for(const x of l){h+=(isBig(x)?62:42)+5;if(h>415-(sc.keys?46:0))break;show.push(x)}
+  // 放得下几张列几张：大卡至少 56 高，小卡 46，间隔 5
+  for(const x of l){h+=(isBig(x)?56:46)+5;if(h>410-(sc.keys?46:0))break;show.push(x)}
   mid='<div class="list">'+show.map(x=>card(x,isBig(x))).join('')+(l.length>show.length?`<div class="more">还有 ${l.length-show.length} 个没列出</div>`:'')+'</div>'}
  const top=!l.length?'':`<div class="top"><b>13:20</b><span>等你 ${w.length} · 完成 ${l.length-w.length-r.length} · 在跑 ${r.length}</span></div>`;
  el.innerHTML=top+mid+(sc.keys?`<div class="keys">${sc.keys.map((k,i)=>`<div class="k" data-id="key${i+1}">${esc(k)}</div>`).join('')}</div>`:'');
  // 正文 1 行还是 2 行定卡片高度；被挤矮了就只留放得下的行数，避免切掉半行字
  const two=[...el.querySelectorAll('.two')];
- const lines=two.map(t=>Math.min(2,Math.round(t.scrollHeight/20)));
- two.forEach((t,i)=>{t.style.webkitLineClamp=lines[i];t.parentNode.style.flexBasis=lines[i]>1?'96px':'76px'});
- two.forEach((t,i)=>{if(t.parentNode.clientHeight<88)t.style.webkitLineClamp=1;t.style.flex='none'});
+ const lines=two.map(t=>Math.min(2,Math.round(t.scrollHeight/18)));
+ two.forEach((t,i)=>{t.style.webkitLineClamp=lines[i];t.parentNode.style.flexBasis=lines[i]>1?'86px':'68px'});
+ two.forEach((t,i)=>{if(t.parentNode.clientHeight<74)t.style.webkitLineClamp=1;t.style.flex='none'});
  // 给 panel.py 报每张卡在屏幕上的位置（真实像素），点 Kindle 时认卡用
  if(shot!==null&&el.offsetParent)console.log('riki-cards:'+JSON.stringify([...el.querySelectorAll('.c,.k')].map(c=>{const r=c.getBoundingClientRect();return[c.dataset.id,...[r.left,r.top,r.right,r.bottom].map(v=>Math.round(v*3))]}))+'!');
 }
 const shot=new URLSearchParams(location.search).get('shot');if(shot!==null)document.body.classList.add('shot');
 // 等像素字体加载好再排，否则量出来的行数是错的
 document.fonts.load('16px px','等').then(()=>SCENES.forEach((sc,i)=>{const f=document.createElement('figure');if(String(i)===shot)f.className='on';f.innerHTML=`<figcaption>${sc.cap}</figcaption><div class="body"><div class="scr"></div></div>`;document.getElementById('wall').append(f);draw(f.querySelector('.scr'),sc);
- f.onclick=e=>{const c=e.target.closest('.c,.k');if(!c)return;c.classList.add('hit');setTimeout(()=>c.classList.remove('hit'),300);
+ f.onclick=e=>{const c=e.target.closest('.c,.k');if(!c)return;
   f.querySelector('figcaption').textContent=c.matches('.k')?`点了 ${c.textContent}`:`点了 ${c.dataset.id} → Mac 上 iTerm 切到这个会话`}}));
 </script></body></html>

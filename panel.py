@@ -205,7 +205,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 '/t': str(int(time.time() + datetime.datetime.now().astimezone().utcoffset().total_seconds())).encode()}.get(self.path)
         if self.path in ('/panel.sh', '/riki.conf', '/riki-usb.conf', '/clock.ttf'):
             body = open(f'{HERE}/device{self.path}', 'rb').read()
-        if hit: body = 'top={2},left={1},width={0},height={3}'.format(hit[3] - hit[1], hit[1], hit[2], hit[4] - hit[2]).encode()    # Kindle 拿去闪一下反色
+        if hit: body = b'ok'
         self.send_response(200 if body else 404)
         self.send_header('Content-Length', str(len(body or b'')))
         self.end_headers()

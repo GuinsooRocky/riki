@@ -29,9 +29,7 @@ if [ "$1" = tap ]; then   # 由面板拉起：手指按下就把坐标报给 Mac
     eval "$(echo "$ev" | awk '$5!="0003"{next} $6=="0035"{print "X=$((0x" $7 "))"} $6=="0036"{print "Y=$((0x" $7 "))"} $6=="0039"&&$7!="ffff"{print "DOWN=1"}')"
     v=$(cat /tmp/riki.shown 2>/dev/null)
     [ -n "$DOWN" ] && [ -n "$v" ] || continue
-    r=$(wget -q -T 4 -O - "$MAC/tap/$v/$X/$Y" 2>/dev/null)
-    # 点中了：那张卡闪一下反色再还原
-    [ -n "$r" ] && { fbink -q -H -W DU -s "$r"; usleep 300000; fbink -q -W GC16 -s "$r"; }
+    wget -q -T 4 -O /dev/null "$MAC/tap/$v/$X/$Y"
   done
   exit
 fi
