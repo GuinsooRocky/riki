@@ -7,6 +7,7 @@
 - **黑底**：该你看的。「等你」「出错停了」带白底标签，「完成」不带
 - **白底**：正在干活，不用管；派了子 agent 会写几个
 - **虚线框**：手上没有命令在跑，又 10 分钟没动静，可能卡住
+- **顺序**：跟 iTerm 标签页一致，从上到下，分屏从左到右；放不下时优先留在等你的
 - **睡猫时钟**：全部完成超过 10 分钟、没有会话，或没连上 Mac
 - **点一张卡**：Mac 上的 iTerm 切到那个会话（用 iTerm2 自带的 `iterm2:reveal` 链接，会话要开在 iTerm 里）
 
@@ -31,6 +32,8 @@
 1. Mac：`sh install.sh`
 2. Kindle 插上 Mac，把 `device/` 里的 `panel.sh`、`clock.ttf`、`riki.conf`、`riki-usb.conf` 拷到 Kindle 盘根目录的 `riki/` 文件夹，把 `device/RIKI.sh` 拷到 `documents/`。
 3. 弹出 Kindle（线不用拔），在主页点 `RIKI`。
+
+Mac 第一次可能会问要不要允许 python3 控制 iTerm，点允许（用来读标签页顺序）；不允许也能用，只是顺序不对。
 
 之后开机自动进面板。更新 Kindle 端：`sh device/install.sh`。
 

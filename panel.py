@@ -115,7 +115,7 @@ def read_session(s, now):
                 elif b.get('type') == 'tool_result':
                     opened.pop(b.get('tool_use_id'), None)
     row = lambda kind, text, t: {'st': kind, 'name': name, 'text': text, 'min': max(0, int((now - t) // 60)),
-                                 'kids': kids, 'id': s['sessionId']}
+                                 'kids': kids, 'id': s['sessionId'], 'pid': s['pid']}
     first = next(iter(opened.values()), None)
     if first: tool = step(first['name'], first.get('input') or {})
     for b in opened.values():
@@ -129,8 +129,8 @@ def read_session(s, now):
         quiet = int((now - max(mtime, since)) // 60)
         if st == 'shell': return row('run', first_line(said), t)
         if quiet < STUCK_MIN or kids: return row('run', tool or '正在想', t)
-        if first: return row('run', f'{tool}，已 {quiet} 分钟', t)
-        return row('stuck', f'{quiet} 分钟没动静', t)
+        if first: return row('run', f'{tool}，已 {quiet} min', t)
+        return row('stuck', f'{quiet} min 没动静', t)
     if st is None or not said:      # 没登记状态又没在动，或刚开还没说过话
         return None
     if kids:    # 话说完了，但派出去的还没回来
@@ -149,8 +149,31 @@ def collect():
             r = read_session(json.load(open(f)), now)
         except (OSError, ValueError, KeyError):
             continue    # 文件正写到一半，下一轮再读
-        if r: out.append(r)
+        if r:
+            r['tty'] = subprocess.run(['ps', '-o', 'tty=', '-p', str(r['pid'])], capture_output=True, text=True).stdout.strip()
+            out.append(r)
     return out
+
+
+tabs = []           # iTerm 里各标签页的 tty，按窗口里的顺序：从上到下，分屏从左到右
+
+
+def in_tab_order(rows):
+    r = subprocess.run(['osascript', '-e', '''if application "iTerm2" is not running then return ""
+tell application "iTerm2"
+set o to ""
+repeat with w in windows
+repeat with t in tabs of w
+repeat with s in sessions of t
+set o to o & (id of w) & " " & (tty of s) & linefeed
+end repeat
+end repeat
+end repeat
+return o
+end tell'''], capture_output=True, text=True, timeout=30)
+    if r.returncode: print(time.strftime('%T'), '读不到 iTerm 标签页顺序', r.stderr.strip(), flush=True)
+    else: tabs[:] = [l.split('/')[-1] for l in sorted(r.stdout.split('\n'), key=lambda l: int((l.split() or [0])[0])) if l]
+    return sorted(rows, key=lambda r: (tabs.index(r['tty']) if r['tty'] in tabs else 99, r['id']))
 
 
 def page(rows, off=False):
@@ -234,7 +257,7 @@ def main():
             now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'),
                    sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
             if now != seen:
-                html = page(rows)
+                html = page(in_tab_order(rows))
                 key = hashlib.md5(html.encode()).hexdigest()
                 if key != last:
                     png, pos = shoot(html)

@@ -59,7 +59,7 @@ const ORDER={wait:0,err:0,done:1,stuck:2,run:3};
 const s=(st,name,text,min)=>({st,name,text,min});
 const W1=s('wait','blog','要你确认：运行 git push origin main',6),W2=s('wait','shop','问你：这批改动分一个 PR 还是两个？',2),
 R1={...s('run','shop','改 LoginForm.tsx',4),kids:3},R2=s('run','api','跑测试',11),R3=s('run','game','读 index.html',1),
-S1=s('stuck','crawler','抓网页，12 分钟没动静',19),D1=s('done','site','首页配色改好了，三个页面都换成新变量',3),E1=s('err','docs','接口报错 529：服务繁忙',5);
+S1=s('stuck','crawler','抓网页，12 min 没动静',19),D1=s('done','site','首页配色改好了，三个页面都换成新变量',3),E1=s('err','docs','接口报错 529：服务繁忙',5);
 const SCENES=[
  {cap:'只有 1 个会话',list:[W1]},
  {cap:'只有 1 个会话，话比较长',list:[s('wait','草稿自动保存与恢复','问你：离开编辑页时先不提示，把已出的结果记在草稿里，回来还能接着用；另外三处文案已经改好，等合并',2)]},
@@ -81,16 +81,17 @@ stuck:['.############.','.############.','..#........#..','..#........#..','..##
 ICON.run=Array.from({length:14},(_,y)=>Array.from({length:14},(_,x)=>{const d=Math.hypot(x-6.5,y-6.5);return d>4.5&&d<6.9&&!(x>6&&y<7)?'#':'.'}).join(''));
 const icon=st=>`<svg class="ic" viewBox="0 0 14 14">`+ICON[st].flatMap((r,y)=>[...r].map((c,x)=>c=='#'?`<rect x="${x}" y="${y}" width="1" height="1"/>`:'')).join('')+'</svg>';
 const esc=t=>t.replace(/[&<]/g,c=>({'&':'&amp;','<':'&lt;'}[c]));
-const time=x=>x.st=='done'?`${x.min} 分钟前`:`${x.min} 分钟`;
+const time=x=>`${x.min} min`;
 const needs=x=>x.st=='wait'||x.st=='err',isBig=x=>needs(x)||x.st=='done';
 function card(x,big){return `<div data-id="${esc(x.id||x.name)}" class="c ${big?'big':'sm'} ${x.st}"><div class="row">${big?`<b>${esc(x.name)}</b>`:`<span>${esc(x.name)}</span>`}<span class="tag">${icon(x.st)}${time(x)}</span></div>${big?`<div class="two">${esc(x.text)}</div>`:`<div class="row"><span>${esc(x.text)}</span><span>${x.kids?x.kids+' 个子 agent':''}</span></div>`}</div>`}
 function draw(el,sc){
- const l=[...sc.list].sort((a,b)=>ORDER[a.st]-ORDER[b.st]||(a.st=='done'?a.min-b.min:b.min-a.min)),w=l.filter(needs),r=l.filter(x=>x.st=='run'||x.st=='stuck');
+ const l=sc.list,w=l.filter(needs),r=l.filter(x=>x.st=='run'||x.st=='stuck');
  let mid;
  if(sc.off||!l.length)mid=`<div class="night"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':'没有会话在跑'}</p></div>`;
- else{const show=[];let h=0;
-  // 放得下几张列几张：大卡至少 56 高，小卡 46，间隔 5
-  for(const x of l){h+=(isBig(x)?56:46)+5;if(h>410-(sc.keys?46:0))break;show.push(x)}
+ else{const keep=new Set;let h=0;
+  // 顺序 = iTerm 标签页的顺序。放不下时先留等你的，再留完成的；大卡至少 56 高，小卡 46，间隔 5
+  for(const x of [...l].sort((a,b)=>ORDER[a.st]-ORDER[b.st])){h+=(isBig(x)?56:46)+5;if(h>410-(sc.keys?46:0))break;keep.add(x)}
+  const show=l.filter(x=>keep.has(x));
   mid='<div class="list">'+show.map(x=>card(x,isBig(x))).join('')+(l.length>show.length?`<div class="more">还有 ${l.length-show.length} 个没列出</div>`:'')+'</div>'}
  const top=!l.length?'':`<div class="top"><b>13:20</b><div class="cnt"><span>${icon('wait')}${w.length}</span><span>${icon('done')}${l.length-w.length-r.length}</span><span>${icon('run')}${r.length}</span></div></div>`;
  el.innerHTML=top+mid+(sc.keys?`<div class="keys">${sc.keys.map((k,i)=>`<div class="k" data-id="key${i+1}">${esc(k)}</div>`).join('')}</div>`:'');
