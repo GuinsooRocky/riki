@@ -28,6 +28,7 @@ figcaption{margin-bottom:8px;text-align:center}
 .wall .c{cursor:pointer}.keys{flex:none;height:46px;display:flex;border-top:3px solid #000}.k{flex:1;display:flex;align-items:center;justify-content:center}.k+.k{border-left:2px solid #000}
 .scr .c,.k{cursor:pointer}
 
+.ic{width:14px;height:14px;fill:currentColor;shape-rendering:crispEdges;flex:none}.tag,.cnt,.cnt span{display:flex;align-items:center;gap:5px}.cnt{gap:14px}
 .more{text-align:center;height:18px;flex:none}
 .night{flex:1;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;padding:26px 0 22px}
 .nc{font-size:96px;line-height:96px}.night p{font-size:24px;line-height:28px}.night svg{width:342px;height:228px;margin:6px 0 10px;fill:#fff;shape-rendering:crispEdges}
@@ -54,7 +55,7 @@ function night(){
  draw(27,10,['####','..#.','.#..','####']);draw(33,5,['#####','...#.','..#..','.#...','#####']);
  return `<svg viewBox="0 0 ${W} ${H}">`+g.flatMap((r,y)=>r.map((v,x)=>v?`<rect x="${x}" y="${y}" width="1" height="1"/>`:'')).join('')+'</svg>';
 }
-const LABEL={wait:'等你',err:'出错停了',stuck:'可能卡住',run:'干活中',done:'完成'},ORDER={wait:0,err:0,done:1,stuck:2,run:3};
+const ORDER={wait:0,err:0,done:1,stuck:2,run:3};
 const s=(st,name,text,min)=>({st,name,text,min});
 const W1=s('wait','blog','要你确认：运行 git push origin main',6),W2=s('wait','shop','问你：这批改动分一个 PR 还是两个？',2),
 R1={...s('run','shop','改 LoginForm.tsx',4),kids:3},R2=s('run','api','跑测试',11),R3=s('run','game','读 index.html',1),
@@ -70,10 +71,19 @@ const SCENES=[
  {cap:'3 个会话，都不用管',list:[R1,R2,D1]},
  {cap:'没有会话在跑：睡猫时钟',list:[]},
  {cap:'没连上 Mac',list:[],off:true}];
+// 状态图标，14×14 格，一格 = 3 个真实像素
+const ICON={
+wait:['.############.','##############','#####....#####','####..##..####','########..####','#######..#####','######..######','##############','######..######','##############','.############.','...####.......','...###........','...##.........'],
+done:['..............','..............','............##','...........###','..........###.','.........###..','##......###...','###....###....','.###..###.....','..######......','...####.......','....##........','..............','..............'],
+err:['..............','.##........##.','.###......###.','..###....###..','...###..###...','....######....','.....####.....','.....####.....','....######....','...###..###...','..###....###..','.###......###.','.##........##.','..............'],
+stuck:['.############.','.############.','..#........#..','..#........#..','..##.####.##..','...##.##.##...','....##..##....','....##..##....','...##.##.##...','..##..##..##..','..#..####..#..','..#.######.#..','.############.','.############.']};
+// 干活中 = 缺一段的圆环
+ICON.run=Array.from({length:14},(_,y)=>Array.from({length:14},(_,x)=>{const d=Math.hypot(x-6.5,y-6.5);return d>4.5&&d<6.9&&!(x>6&&y<7)?'#':'.'}).join(''));
+const icon=st=>`<svg class="ic" viewBox="0 0 14 14">`+ICON[st].flatMap((r,y)=>[...r].map((c,x)=>c=='#'?`<rect x="${x}" y="${y}" width="1" height="1"/>`:'')).join('')+'</svg>';
 const esc=t=>t.replace(/[&<]/g,c=>({'&':'&amp;','<':'&lt;'}[c]));
 const time=x=>x.st=='done'?`${x.min} 分钟前`:`${x.min} 分钟`;
 const needs=x=>x.st=='wait'||x.st=='err',isBig=x=>needs(x)||x.st=='done';
-function card(x,big){return `<div data-id="${esc(x.id||x.name)}" class="c ${big?'big':'sm'} ${x.st}"><div class="row">${big?`<b>${esc(x.name)}</b>`:`<span>${esc(x.name)}</span>`}<span class="tag">${LABEL[x.st]} · ${time(x)}</span></div>${big?`<div class="two">${esc(x.text)}</div>`:`<div class="row"><span>${esc(x.text)}</span><span>${x.kids?x.kids+' 个子 agent':''}</span></div>`}</div>`}
+function card(x,big){return `<div data-id="${esc(x.id||x.name)}" class="c ${big?'big':'sm'} ${x.st}"><div class="row">${big?`<b>${esc(x.name)}</b>`:`<span>${esc(x.name)}</span>`}<span class="tag">${icon(x.st)}${time(x)}</span></div>${big?`<div class="two">${esc(x.text)}</div>`:`<div class="row"><span>${esc(x.text)}</span><span>${x.kids?x.kids+' 个子 agent':''}</span></div>`}</div>`}
 function draw(el,sc){
  const l=[...sc.list].sort((a,b)=>ORDER[a.st]-ORDER[b.st]||(a.st=='done'?a.min-b.min:b.min-a.min)),w=l.filter(needs),r=l.filter(x=>x.st=='run'||x.st=='stuck');
  let mid;
@@ -82,7 +92,7 @@ function draw(el,sc){
   // 放得下几张列几张：大卡至少 56 高，小卡 46，间隔 5
   for(const x of l){h+=(isBig(x)?56:46)+5;if(h>410-(sc.keys?46:0))break;show.push(x)}
   mid='<div class="list">'+show.map(x=>card(x,isBig(x))).join('')+(l.length>show.length?`<div class="more">还有 ${l.length-show.length} 个没列出</div>`:'')+'</div>'}
- const top=!l.length?'':`<div class="top"><b>13:20</b><span>等你 ${w.length} · 完成 ${l.length-w.length-r.length} · 在跑 ${r.length}</span></div>`;
+ const top=!l.length?'':`<div class="top"><b>13:20</b><div class="cnt"><span>${icon('wait')}${w.length}</span><span>${icon('done')}${l.length-w.length-r.length}</span><span>${icon('run')}${r.length}</span></div></div>`;
  el.innerHTML=top+mid+(sc.keys?`<div class="keys">${sc.keys.map((k,i)=>`<div class="k" data-id="key${i+1}">${esc(k)}</div>`).join('')}</div>`:'');
  // 正文 1 行还是 2 行定卡片高度；被挤矮了就只留放得下的行数，避免切掉半行字
  const two=[...el.querySelectorAll('.two')];
