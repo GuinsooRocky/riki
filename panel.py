@@ -4,7 +4,7 @@
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import ctypes, datetime, glob, hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import base64, ctypes, datetime, glob, hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
@@ -241,6 +241,14 @@ def tapped(id):
     return True
 
 
+PIC = f'{HERE}/saver.png'     # 自己的图，放了就代替小龙；不进仓库
+
+
+def looks():
+    """模板或自己的图变了，画面就要重画。"""
+    return [os.path.getmtime(f) for f in (f'{HERE}/demo.html', PIC) if os.path.exists(f)]
+
+
 def page(rows, off=False, saver=False):
     """拿 demo.html 当模板，把示例数据换成真的。全都完成有一会儿了 → 小龙时钟。"""
     h = open(f'{HERE}/demo.html', encoding='utf8').read()
@@ -251,7 +259,8 @@ def page(rows, off=False, saver=False):
     h = h.replace('13:20', '&nbsp;' if off else d.strftime('%H:%M'))
     h = re.sub(r'\d+ 月 \d+ 日 周.', '&nbsp;' if off else
                f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}', h)
-    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'lock': saver, 'warn': mem['warn'], 'playing': None if saver else music['on']}], ensure_ascii=False).replace('<', '\\u003c')
+    pic = 'data:image/png;base64,' + base64.b64encode(open(PIC, 'rb').read()).decode() if not rows and os.path.exists(PIC) else ''
+    js = json.dumps([{'cap': '', 'list': data, 'pic': pic, 'off': off, 'lock': saver, 'warn': mem['warn'], 'playing': None if saver else music['on']}], ensure_ascii=False).replace('<', '\\u003c')
     h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
     if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
     return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
@@ -392,7 +401,7 @@ def main():
             rest = saver()
             rows, music['on'] = ([], None) if rest else (collect(), playing())
             # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
-            now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'), rest, music['on'],
+            now = (int(time.time() // CALM_SEC), looks(), rest, music['on'],
                    sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
             if now != seen:
                 html = page(rows if rest else in_tab_order(rows), saver=rest)

@@ -31,7 +31,7 @@ figcaption{margin-bottom:8px;text-align:center}
 .ic{width:14px;height:14px;fill:currentColor;shape-rendering:crispEdges;flex:none}.tag,.cnt,.cnt span{display:flex;align-items:center;gap:5px}.cnt{gap:14px}
 .more{text-align:center;height:18px;flex:none}
 .night{flex:1;background:#000;color:#fff;display:flex;flex-direction:column;align-items:center;padding:26px 0 22px}
-.night.low{padding:20px 0 12px}.nc{font-size:96px;line-height:96px}.night p{font-size:24px;line-height:28px}.night svg{width:342px;height:228px;margin:6px 0 10px;fill:#fff;shape-rendering:crispEdges}
+.night.low{padding:20px 0 12px}.nc{font-size:96px;line-height:96px}.night p{font-size:24px;line-height:28px}.night svg{width:342px;height:228px;margin:6px 0 10px;fill:#fff;shape-rendering:crispEdges}.night img{width:342px;height:228px;margin:6px 0 10px;object-fit:cover;border-radius:12px}
 body.shot{padding:0;background:#fff}body.shot .intro,body.shot h1,body.shot figcaption{display:none}
 body.shot .wall{display:block}body.shot figure{display:none}body.shot figure.on{display:block}body.shot .body{padding:0;border-radius:0;width:357px}
 </style></head><body>
@@ -101,7 +101,7 @@ function card(x,big){return `<div data-id="${esc(x.id||x.name)}" class="c ${big?
 function draw(el,sc){
  const l=sc.list,w=l.filter(needs),r=l.filter(x=>x.st=='run'||x.st=='stuck');
  let mid;
- if(sc.off||!l.length)mid=`<div class="night${sc.off||sc.lock?'':' low'}" data-id="saver"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':sc.lock?'锁屏中，点一下看会话':esc(sc.warn||'没有会话在跑')}</p></div>`;
+ if(sc.off||!l.length)mid=`<div class="night${sc.off||sc.lock?'':' low'}" data-id="saver"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${sc.pic?`<img src="${sc.pic}">`:night()}<p>${sc.off?'没连上 Mac':sc.lock?'锁屏中，点一下看会话':esc(sc.warn||'没有会话在跑')}</p></div>`;
  else{const keep=new Set;let h=0;
   // 顺序 = iTerm 标签页的顺序。放不下时先留等你的，再留完成的；大卡至少 56 高，小卡 46，间隔 5
   for(const x of [...l].sort((a,b)=>ORDER[a.st]-ORDER[b.st])){h+=(isBig(x)?56:46)+5;if(h>364)break;keep.add(x)}
