@@ -39,20 +39,33 @@ body.shot .wall{display:block}body.shot figure{display:none}body.shot figure.on{
 <p class="intro">九种情况并排放着。内容是示例。点卡片或底部按钮，看它在 Mac 上会做什么。</p>
 <div class="wall" id="wall"></div>
 <script>
-function night(){
- const W=57,H=38,g=Array.from({length:H},()=>Array(W).fill(0)),p=(x,y,v=1)=>{if(g[y]&&x>=0&&x<W)g[y][x]=v};
- const el=(cx,cy,rx,ry,v,top=0,bot=H)=>{for(let y=top;y<bot;y++)for(let x=0;x<W;x++)if(((x-cx)/rx)**2+((y-cy)/ry)**2<=1)p(x,y,v)};
- const draw=(x,y,rows,v=1)=>rows.forEach((r,j)=>[...r].forEach((c,i)=>c=='#'&&p(x+i,y+j,v)));
- el(48,6,5.4,5.4,1);el(45.6,4.6,4.8,4.8,0);
- [[3,4],[12,1],[21,8],[34,3],[54,17],[2,17]].forEach(([x,y])=>p(x,y));draw(6,8,['.#.','###','.#.']);
- el(36,27.5,15,8.6,1,0,33);
- el(17,25.5,10.6,8.4,0,0,33);
- draw(8,15,['#......','##.....','###....','####...','#####..']);draw(20,15,['......#','.....##','....###','...####','..#####']);
- el(17,25.5,9.4,7.3,1,0,33);
- draw(11,25,['#..#','.##.'],0);draw(20,25,['#..#','.##.'],0);draw(17,28,['##'],0);
- for(let x=30;x<=45;x++)p(x,30,0);p(29,31,0);p(46,29,0);p(47,28,0);
- for(let x=5;x<=52;x++)p(x,34);for(let x=3;x<=54;x++){p(x,35);p(x,36)}for(let x=25;x<=32;x++)p(x,35,0);
- draw(27,10,['####','..#.','.#..','####']);draw(33,5,['#####','...#.','..#..','.#...','#####']);
+function night(){   // 睡着的小龙 Riki，114×76 格，一格 = 9 个真实像素
+ const W=114,H=76,g=Array.from({length:H},()=>Array(W).fill(0)),p=(x,y,v=1)=>{if(g[y]&&x>=0&&x<W)g[y][x]=v};
+ const el=(cx,cy,rx,ry,v,bot=H)=>{for(let y=0;y<bot;y++)for(let x=0;x<W;x++)if(((x-cx)/rx)**2+((y-cy)/ry)**2<=.985)p(x,y,v)};
+ const poly=(a,v)=>{for(let y=0;y<H;y++)for(let x=0;x<W;x++){let c=0;a.forEach(([x1,y1],i)=>{const[x2,y2]=a[(i+1)%a.length];if(y1>y!=y2>y&&x<(x2-x1)*(y-y1)/(y2-y1)+x1)c^=1});if(c)p(x,y,v)}};
+ const draw=(x,y,rows,v=1,k=1)=>rows.forEach((r,j)=>[...r].forEach((c,i)=>{if(c=='#')for(let a=0;a<k;a++)for(let b=0;b<k;b++)p(x+i*k+a,y+j*k+b,v)}));
+ // 月亮、星星、zz
+ el(100,11,10,10,1);el(95.5,8.5,9,9,0);
+ [[6,8],[50,4],[78,3],[5,44],[88,30]].forEach(([x,y])=>draw(x,y,['#'],1,2));draw(4,22,['.#.','###','.#.'],1,2);
+ draw(66,18,['####','..#.','.#..','####'],1,2);draw(76,5,['#####','...#.','..#..','.#...','#####'],1,2);
+ // 尾巴绕到身前翘起来，尖上一片叶子形
+ el(92,57,15,12,1,69);el(94,53,9.5,8,0);poly([[84,40],[104,40],[104,52],[84,50]],0);
+ poly([[103,58],[107,58],[108,46],[103,46]],1);poly([[105,31],[112,41],[108,48],[102,48],[99,40]],1);
+ // 背刺、身子
+ [[52,40],[62,37],[72,38],[81,43]].forEach(([x,y])=>poly([[x-5,y+8],[x+1,y-6],[x+6,y+8]],1));
+ el(66,57,25,16,1,69);
+ // 收着的小翅膀
+ poly([[62,47],[84,50],[79,54],[80,59],[74,58],[70,63],[66,57]],0);poly([[65,49],[80,51.5],[76,54],[77,57],[73,56],[70,60],[67,56]],1);
+ // 两只短圆角
+ poly([[19,42],[16,30],[20,27],[28,36]],1);el(18,29,2.6,2.6,1);poly([[39,35],[45,26],[49,28],[48,41]],1);el(47,27.5,2.6,2.6,1);
+ // 头和大鼻头：先描黑边，跟身子分开
+ el(33,49,21,15.5,0,69);el(33,49,19.5,14,1,69);
+ el(29,60,22.5,10.5,0,69);el(29,60,21,9,1,69);
+ draw(17,47,['#......#','##....##','.######.'],0);draw(39,47,['#......#','##....##','.######.'],0);
+ draw(22,56,['##','##'],0);draw(34,56,['##','##'],0);draw(19,63,['#..................#','##................##','.##..............##.','..################..'],0);
+ // 小爪子、垫子
+ el(62,67,7,4,0,69);el(62,67.5,5.6,3,1,69);draw(60,66,['#..#','#..#','#..#'],0);
+ for(let x=8;x<=105;x++){p(x,69);p(x,70)}for(let x=4;x<=109;x++)for(let y=71;y<75;y++)p(x,y);for(let x=48;x<=65;x++){p(x,71,0);p(x,72,0)}
  return `<svg viewBox="0 0 ${W} ${H}">`+g.flatMap((r,y)=>r.map((v,x)=>v?`<rect x="${x}" y="${y}" width="1" height="1"/>`:'')).join('')+'</svg>';
 }
 const ORDER={wait:0,err:0,done:1,stuck:2,run:3};
@@ -69,7 +82,8 @@ const SCENES=[
  {cap:'会话多：6 个，两个在等你',playing:true,list:[R1,W2,R2,D1,W1,S1]},
  {cap:'更多：9 个，放不下的只写个数',list:[R1,W2,R2,D1,W1,S1,R3,s('run','docs','搜索资料',7),s('run','cli','改 README.md',2)]},
  {cap:'3 个会话，都不用管',list:[R1,R2,D1]},
- {cap:'没有会话在跑：睡猫时钟',playing:false,list:[]},
+ {cap:'没有会话在跑：小龙时钟',playing:false,list:[]},
+ {cap:'Mac 锁屏超过 3 分钟：屏保，点一下看面板',lock:true,list:[]},
  {cap:'没连上 Mac',list:[],off:true}];
 // 状态图标，14×14 格，一格 = 3 个真实像素
 const ICON={
@@ -87,21 +101,21 @@ function card(x,big){return `<div data-id="${esc(x.id||x.name)}" class="c ${big?
 function draw(el,sc){
  const l=sc.list,w=l.filter(needs),r=l.filter(x=>x.st=='run'||x.st=='stuck');
  let mid;
- if(sc.off||!l.length)mid=`<div class="night${sc.off?'':' low'}"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':esc(sc.warn||'没有会话在跑')}</p></div>`;
+ if(sc.off||!l.length)mid=`<div class="night${sc.off||sc.lock?'':' low'}" data-id="saver"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':sc.lock?'锁屏中，点一下看会话':esc(sc.warn||'没有会话在跑')}</p></div>`;
  else{const keep=new Set;let h=0;
   // 顺序 = iTerm 标签页的顺序。放不下时先留等你的，再留完成的；大卡至少 56 高，小卡 46，间隔 5
   for(const x of [...l].sort((a,b)=>ORDER[a.st]-ORDER[b.st])){h+=(isBig(x)?56:46)+5;if(h>364)break;keep.add(x)}
   const show=l.filter(x=>keep.has(x));
   mid='<div class="list">'+show.map(x=>card(x,isBig(x))).join('')+(l.length>show.length?`<div class="more">还有 ${l.length-show.length} 个没列出</div>`:'')+'</div>'}
  const top=!l.length?'':`<div class="top"><b>13:20</b><div class="cnt"><span>${icon('wait')}${w.length}</span><span>${icon('done')}${l.length-w.length-r.length}</span><span>${icon('run')}${r.length}</span></div>${sc.warn?`<span>${esc(sc.warn)}</span>`:''}</div>`;
- el.innerHTML=top+mid+(sc.off?'':`<div class="keys">${KEYS.map(([id,k])=>`<div class="k" data-id="${id}">${id=='play'&&sc.playing!=null?(sc.playing?'暂停':'播放'):k}</div>`).join('')}</div>`);
+ el.innerHTML=top+mid+(sc.off||sc.lock?'':`<div class="keys">${KEYS.map(([id,k])=>`<div class="k" data-id="${id}">${id=='play'&&sc.playing!=null?(sc.playing?'暂停':'播放'):k}</div>`).join('')}</div>`);
  // 正文 1 行还是 2 行定卡片高度；被挤矮了就只留放得下的行数，避免切掉半行字
  const two=[...el.querySelectorAll('.two')];
  const lines=two.map(t=>Math.min(2,Math.round(t.scrollHeight/18)));
  two.forEach((t,i)=>{t.style.webkitLineClamp=lines[i];t.parentNode.style.flexBasis=lines[i]>1?'86px':'68px'});
  two.forEach((t,i)=>{if(t.parentNode.clientHeight<74)t.style.webkitLineClamp=1;t.style.flex='none'});
  // 给 panel.py 报每张卡在屏幕上的位置（真实像素），点 Kindle 时认卡用
- if(shot!==null&&el.offsetParent)console.log('riki-cards:'+JSON.stringify([...el.querySelectorAll('.c,.k')].map(c=>{const r=c.getBoundingClientRect();return[c.dataset.id,...[r.left,r.top,r.right,r.bottom].map(v=>Math.round(v*3))]}))+'!');
+ if(shot!==null&&el.offsetParent)console.log('riki-cards:'+JSON.stringify([...el.querySelectorAll(sc.lock?'.night':'.c,.k')].map(c=>{const r=c.getBoundingClientRect();return[c.dataset.id,...[r.left,r.top,r.right,r.bottom].map(v=>Math.round(v*3))]}))+'!');
 }
 const shot=new URLSearchParams(location.search).get('shot');if(shot!==null)document.body.classList.add('shot');
 // 等像素字体加载好再排，否则量出来的行数是错的

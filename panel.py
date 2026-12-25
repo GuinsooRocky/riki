@@ -14,7 +14,8 @@ KINDLE = '192.168.15.244'
 STUCK_MIN = 10      # 忙着、手上没活、这么久没新动静 → 可能卡住
 KID_QUIET_MIN = 15  # 子 agent 这么久没动静就不算在跑
 DONE_KEEP_H = 3     # 停下来超过这么久就不再列
-DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变睡猫时钟
+DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变小龙时钟
+LOCK_MIN = 3        # Mac 锁屏这么久就进屏保；点一下屏保能看这么久面板
 CALM_SEC = 120      # 平时多久刷一次屏（墨水屏刷新次数有限）；会话状态变了不等，马上刷
 state = {'v': '', 'png': b'', 'off': b'', 'ok': 0}
 MEM_WARN = 800      # 画一次图超过这么多 MB，或自己超过 200MB，就在屏上写出来
@@ -215,17 +216,42 @@ $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framewo
     return {'true': True, 'false': False}.get(r.stdout.strip())
 
 
-def page(rows, off=False):
-    """拿 demo.html 当模板，把示例数据换成真的。全都完成有一会儿了 → 睡猫时钟。"""
+lock = {'since': 0}  # 从什么时候开始算锁屏；点屏保会重新计时；0=没锁
+
+
+def locked():
+    out = subprocess.run(['ioreg', '-n', 'Root', '-d1'], capture_output=True, text=True).stdout
+    return '"IOConsoleLocked" = Yes' in out
+
+
+def saver():
+    """该不该显示屏保。"""
+    if not locked(): lock['since'] = 0
+    elif not lock['since']: lock['since'] = time.time()
+    return bool(lock['since']) and time.time() - lock['since'] >= LOCK_MIN * 60
+
+
+def tapped(id):
+    """点中了 Kindle 上的一块。返回有没有用。"""
+    if id == 'saver':
+        if lock['since']: lock['since'] = time.time()
+        wake.set()
+    elif locked(): return False     # 锁屏时点卡片、按钮都不管用
+    else: threading.Thread(target=press if id in (*APPS, 'play') else reveal, args=(id,), daemon=True).start()
+    return True
+
+
+def page(rows, off=False, saver=False):
+    """拿 demo.html 当模板，把示例数据换成真的。全都完成有一会儿了 → 小龙时钟。"""
     h = open(f'{HERE}/demo.html', encoding='utf8').read()
     d = datetime.datetime.now()
-    if off or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
+    if off or saver or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
     data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows]
     # 先换时间日期，再塞会话内容，免得内容里的「13:20」被一起换掉。断线画面留空，由 Kindle 自己填
     h = h.replace('13:20', '&nbsp;' if off else d.strftime('%H:%M'))
     h = re.sub(r'\d+ 月 \d+ 日 周.', '&nbsp;' if off else
                f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}', h)
-    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'warn': mem['warn'], 'playing': music['on']}], ensure_ascii=False).replace('<', '\\u003c')
+    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'lock': saver, 'warn': mem['warn'], 'playing': None if saver else music['on']}], ensure_ascii=False).replace('<', '\\u003c')
     h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
     if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
     return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
@@ -323,8 +349,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send_error(403)
         m = re.fullmatch(r'/tap/(\w+)/(\d+)/(\d+)', self.path)
         hit = m and next((c for c in cards.get(m[1], []) if c[1] <= int(m[2]) <= c[3] and c[2] <= int(m[3]) <= c[4]), None)
-        if hit: threading.Thread(target=press if hit[0] in (*APPS, 'play') else reveal, args=(hit[0],), daemon=True).start()
-        # 太久没成功出图就不报版本号，让 Kindle 自己切到睡猫，别停在旧时间上
+        hit = hit and tapped(hit[0])
+        # 太久没成功出图就不报版本号，让 Kindle 自己切到睡着的小龙，别停在旧时间上
         v = state['v'] if time.time() - state['ok'] < 180 else ''
         body = {'/v': v.encode(), '/p.png': state['png'], '/off.png': state['off'],
                 '/t': str(int(time.time() + datetime.datetime.now().astimezone().utcoffset().total_seconds())).encode()}.get(self.path)
@@ -363,12 +389,13 @@ def main():
     seen = off = None
     while True:
         try:
-            rows, music['on'] = collect(), playing()
-            # 这些变了就马上刷：放没放音乐、会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
-            now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'), music['on'],
+            rest = saver()
+            rows, music['on'] = ([], None) if rest else (collect(), playing())
+            # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
+            now = (int(time.time() // CALM_SEC), os.path.getmtime(f'{HERE}/demo.html'), rest, music['on'],
                    sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
             if now != seen:
-                html = page(in_tab_order(rows))
+                html = page(rows if rest else in_tab_order(rows), saver=rest)
                 key = hashlib.md5(html.encode()).hexdigest()
                 if key != last:
                     png, pos = shoot(html)

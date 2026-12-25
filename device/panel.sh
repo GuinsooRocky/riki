@@ -76,7 +76,7 @@ battery() {  # 常年插着电，充到 80 就停、掉到 75 再充，防鼓包
   fi
 }
 
-night() {  # 连不上 Mac：睡猫。插着电就走时钟，拔了线不走，免得停在错的时间
+night() {  # 连不上 Mac：睡着的小龙。插着电就走时钟，拔了线不走，免得停在错的时间
   if [ "$SHOWN" != night ]; then
     [ -s $D/off.png ] && draw $D/off.png full
     SHOWN=night; MIN=; : > /tmp/riki.shown
