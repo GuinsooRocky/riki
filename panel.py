@@ -4,12 +4,13 @@
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import ctypes, datetime, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
+import ctypes, datetime, glob, hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 ADDR = ('192.168.15.201', 8015)
+KINDLE = '192.168.15.244'
 STUCK_MIN = 10      # 忙着、手上没活、这么久没新动静 → 可能卡住
 KID_QUIET_MIN = 15  # 子 agent 这么久没动静就不算在跑
 DONE_KEEP_H = 3     # 停下来超过这么久就不再列
@@ -58,7 +59,7 @@ def step(name, i):
 
 def plain(text):
     text = re.sub(r'```.*?```', '', text, flags=re.S)
-    lines = [re.sub(r'^[#>\-\s\d.]+|[*`]', '', l).strip() for l in text.split('\n')]
+    lines = [re.sub(r'^(?:[#>\-\s]|\d+\.\s)+|[*`]', '', l).strip() for l in text.split('\n')]
     return [l for l in lines if l]
 
 
@@ -75,25 +76,23 @@ def asking(text):
 
 
 def running_kids(session_jsonl, now):
-    """还在跑的子 agent 个数：近期有动静，且最后一条不是收尾的话。"""
+    """还在跑的子 agent 个数：近期有动静，且最后一条不是收尾、报错或被打断。"""
     n = 0
-    for f in glob.glob(session_jsonl[:-6] + '/subagents/agent-*.jsonl'):
+    for f in glob.glob(session_jsonl[:-6] + '/subagents/**/agent-*.jsonl', recursive=True):
         try:
             if now - os.path.getmtime(f) > KID_QUIET_MIN * 60: continue
             ev = tail_events(f, 200_000, side=True)
         except OSError:
             continue
-        m = ev[-1].get('message') or {} if ev else {}
-        n += not (m.get('role') == 'assistant' and m.get('stop_reason') == 'end_turn')
+        if not ev: continue
+        m = ev[-1].get('message') or {}
+        n += not (m.get('stop_reason') == 'end_turn' or ev[-1].get('isApiErrorMessage')
+                  or '[Request interrupted' in json.dumps(m.get('content'))[:200])
     return n
 
 
 def read_session(s, now):
     """返回 {st,name,text,min}；不该列出来的返回 None。"""
-    try:
-        os.kill(s['pid'], 0)
-    except OSError:
-        return None
     name = s.get('name') or os.path.basename(s.get('cwd', '')) or '会话'
     since = (s.get('statusUpdatedAt') or s.get('updatedAt') or 0) / 1000
     st, mtime, kids = s.get('status'), since, 0
@@ -105,6 +104,9 @@ def read_session(s, now):
         for d in tail_events(p[0]):
             c = (d.get('message') or {}).get('content')
             blocks = [{'type': 'text', 'text': c}] if isinstance(c, str) else c or []
+            head = str(blocks[0].get('text') or '') if blocks else ''
+            if d.get('isCompactSummary') or head.startswith(('<command-name>', '<local-command-', '<bash-')) and '/clear<' not in head:
+                continue    # /model、/compact 这类本地命令不算新一轮
             if d['type'] == 'user' and not d.get('isMeta') and not any(b.get('type') == 'tool_result' for b in blocks):
                 said, tool, opened = '', '', {}     # 新一轮，上一轮的动作作废
             failed = bool(d.get('isApiErrorMessage'))
@@ -126,35 +128,54 @@ def read_session(s, now):
             return row('wait', '问你：' + q, mtime)
     if st == 'waiting':
         return row('wait', '要你确认：' + (tool or s.get('waitingFor') or ''), since)
-    if st in ('busy', 'shell') or st is None and now - mtime < 60:
+    if st == 'busy' or st is None and now - mtime < 60:
         t = (s.get('promptedAt') or since * 1000) / 1000
         quiet = int((now - max(mtime, since)) // 60)
-        if st == 'shell': return row('run', first_line(said), t)
         if quiet < STUCK_MIN or kids: return row('run', tool or '正在想', t)
         if first: return row('run', f'{tool}，已 {quiet} min', t)
         return row('stuck', f'{quiet} min 没动静', t)
     if st is None or not said:      # 没登记状态又没在动，或刚开还没说过话
         return None
-    if kids:    # 话说完了，但派出去的还没回来
-        return row('run', first_line(said), (s.get('promptedAt') or since * 1000) / 1000)
-    if now - since > DONE_KEEP_H * 3600:
-        return None
-    if failed: return row('err', first_line(said), since)
+    old = now - since > DONE_KEEP_H * 3600
+    # 话说完了：出错、在问你的先报，哪怕子 agent 或后台命令（shell）还没跑完
+    if failed and not old: return row('err', first_line(said), since)
     q = asking(said)
-    return row('wait', '问你：' + q, since) if q else row('done', first_line(said), since)
+    if q and not old: return row('wait', '问你：' + q, since)
+    if kids or st == 'shell': return row('run', first_line(said), (s.get('promptedAt') or since * 1000) / 1000)
+    return None if old else row('done', first_line(said), since)
 
 
 def collect():
-    now, out = time.time(), []
+    now, all_, out = time.time(), [], []
     for f in glob.glob(f'{HOME}/.claude/sessions/*.json'):
         try:
-            r = read_session(json.load(open(f)), now)
-        except (OSError, ValueError, KeyError):
+            all_.append(json.load(open(f)))
+        except (OSError, ValueError):
             continue    # 文件正写到一半，下一轮再读
-        if r:
-            r['tty'] = subprocess.run(['ps', '-o', 'tty=', '-p', str(r['pid'])], capture_output=True, text=True).stdout.strip()
-            out.append(r)
+    pids = ','.join(str(s['pid']) for s in all_ if s.get('pid'))
+    ps = subprocess.run(['ps', '-o', 'pid=,tty=,lstart=', '-p', pids], capture_output=True, text=True,
+                        env={**os.environ, 'TZ': 'UTC', 'LC_ALL': 'C'}).stdout if pids else ''
+    alive = {l.split()[0]: l.split()[1:] for l in ps.split('\n') if l.strip()}
+    for s in all_:
+        tty, *born = alive.get(str(s.get('pid'))) or ['']
+        # 进程没了，或者进程号已经被别的程序占了
+        if not born or s.get('procStart') and s['procStart'].split() != born: continue
+        try:
+            r = read_session(s, now)
+        except Exception as e:      # 一个会话的记录古怪，只跳过它
+            complain(f"跳过会话 {s.get('name')}：{e!r}")
+            continue
+        if r: out.append({**r, 'tty': tty})
     return out
+
+
+said_before = set()
+
+
+def complain(msg):
+    """同一句只记一次，免得每 5 秒刷一行日志。"""
+    if msg not in said_before: print(time.strftime('%m-%d %T'), msg, flush=True)
+    said_before.add(msg)
 
 
 tabs = []           # iTerm 里各标签页的 tty，按窗口里的顺序：从上到下，分屏从左到右
@@ -186,13 +207,13 @@ def page(rows, off=False):
     d = datetime.datetime.now()
     if off or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
     data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows]
-    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'warn': mem['warn']}], ensure_ascii=False).replace('</', '<\\/')
-    h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
-    if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
-    # 断线画面的时间日期留空，由 Kindle 自己填
-    h = re.sub(r'13:20', '&nbsp;' if off else d.strftime('%H:%M'), h)
+    # 先换时间日期，再塞会话内容，免得内容里的「13:20」被一起换掉。断线画面留空，由 Kindle 自己填
+    h = h.replace('13:20', '&nbsp;' if off else d.strftime('%H:%M'))
     h = re.sub(r'\d+ 月 \d+ 日 周.', '&nbsp;' if off else
                f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}', h)
+    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'warn': mem['warn']}], ensure_ascii=False).replace('<', '\\u003c')
+    h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
+    if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
     return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
 
 
@@ -218,6 +239,7 @@ def watch_memory(mark, done):
     for p in left:
         try: os.kill(p, 9)
         except OSError: pass
+    shutil.rmtree(mark, ignore_errors=True)
     me, day = footprint(os.getpid()) // 1_000_000, time.strftime('%m-%d')
     if day != mem['day']:
         if mem['day']: print(mem['day'], f"画图 {mem['n']} 次，单次最高 {mem['peak']}MB", flush=True)
@@ -230,17 +252,18 @@ def watch_memory(mark, done):
 
 def shoot(html):
     """返回 (图, 每张卡的位置)。位置由页面用 console.log 报出来。"""
-    with tempfile.TemporaryDirectory() as t:
+    with tempfile.TemporaryDirectory(prefix='riki-', ignore_cleanup_errors=True) as t:
         open(f'{t}/p.html', 'w', encoding='utf8').write(html)
         done = threading.Event()
-        threading.Thread(target=watch_memory, args=(f'{t}/u', done), daemon=True).start()
-        try: r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
+        threading.Thread(target=watch_memory, args=(t, done), daemon=True).start()
+        try: r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--disable-component-update', '--disable-background-networking', '--use-mock-keychain', '--password-store=basic',
                         f'--user-data-dir={t}/u', '--force-device-scale-factor=3', '--window-size=357,482',
                         '--virtual-time-budget=1000', f'--screenshot={t}/p.png', f'file://{t}/p.html?shot=0'],
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25)
         finally: done.set()
         m = re.search(rb'riki-cards:(\[.*?\])!', r.stderr)
-        return open(f'{t}/p.png', 'rb').read(), json.loads(m[1]) if m else []
+        if not m: raise RuntimeError('页面没画出来')     # 保留上一张
+        return open(f'{t}/p.png', 'rb').read(), json.loads(m[1])
 
 
 def reveal(sid):
@@ -276,7 +299,12 @@ a.bundleIdentifier.js == '{app}' ? (a.hide, 'hidden') : ''"""], capture_output=T
 
 
 class H(http.server.BaseHTTPRequestHandler):
+    timeout = 10
+
     def do_GET(self):
+        # 只给 Kindle 和本机；核 Host 防恶意网页借域名绕进来读屏幕内容
+        if self.client_address[0] not in (KINDLE, ADDR[0]) or self.headers.get('Host') != f'{ADDR[0]}:{ADDR[1]}':
+            return self.send_error(403)
         m = re.fullmatch(r'/tap/(\w+)/(\d+)/(\d+)', self.path)
         hit = m and next((c for c in cards.get(m[1], []) if c[1] <= int(m[2]) <= c[3] and c[2] <= int(m[3]) <= c[4]), None)
         if hit: threading.Thread(target=press if hit[0] in (*APPS, 'play') else reveal, args=(hit[0],), daemon=True).start()
@@ -307,13 +335,16 @@ LAST = os.path.join(tempfile.gettempdir(), 'riki-last')
 
 
 def main():
-    try:
+    for d in glob.glob(tempfile.gettempdir() + '/riki-*/'): shutil.rmtree(d, ignore_errors=True)   # 上次画到一半留下的
+    last = None
+    try:    # 接着用上次的画面，重启时 Kindle 不断线、卡片也点得动
         state['png'], state['off'] = open(LAST + '.png', 'rb').read(), open(LAST + '-off.png', 'rb').read()
-        state['v'], state['ok'] = hashlib.md5(state['png']).hexdigest(), time.time()
-    except OSError:
-        pass
+        last, cards[last] = json.load(open(LAST + '.json'))
+        state['v'], state['ok'] = last, time.time()
+    except (OSError, ValueError, TypeError):
+        last = None
     threading.Thread(target=serve, daemon=True).start()
-    last = seen = off = None
+    seen = off = None
     while True:
         try:
             rows = collect()
@@ -330,6 +361,7 @@ def main():
                     state['png'], state['v'] = png, key
                     last = key
                     open(LAST + '.png', 'wb').write(png)
+                    json.dump([key, pos], open(LAST + '.json', 'w'))
                 seen = now
             state['ok'] = time.time()
             if off != now[1]:   # 断线画面，模板变了才重画

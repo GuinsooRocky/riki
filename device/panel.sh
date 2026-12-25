@@ -34,6 +34,10 @@ if [ "$1" = tap ]; then   # 由面板拉起：手指按下就把坐标报给 Mac
   exit
 fi
 
+touch_on() {  # 触摸监听不在就拉起来
+  [ -n "$TAP" ] && grep -q panel.sh /proc/$TAP/cmdline 2>/dev/null || { pkill -f 'panel.sh tap'; sh $D/panel.sh tap & TAP=$!; }
+}
+
 say() { echo "$(date +%T) $*" >> $LOG; }
 
 net() {
@@ -90,12 +94,12 @@ night() {  # 连不上 Mac：睡猫。插着电就走时钟，拔了线不走，
   fi
 }
 
-SHOWN=; V=; MISS=0; N=0
+SHOWN=; V=; MISS=0; N=0; TAP=
 : > /tmp/riki.shown
 
 say start
 net
-pkill -f 'panel.sh tap'; sh $D/panel.sh tap &
+touch_on
 initctl status lab126_gui | grep -q running && { stop lab126_gui; say "gui stopped"; }
 # 开机进度条本来由系统界面就绪后关；我们提前接管，得自己关，等它退干净再画
 initctl status bootactions | grep -q running && { lipc-set-prop com.lab126.bootactions stop 1; sleep 2; say "进度条 $(initctl status bootactions)"; }
@@ -107,18 +111,21 @@ while :; do
   lipc-set-prop com.lab126.powerd preventScreenSaver "${CHG:-0}"
   battery
   net
+  touch_on
   if get v /tmp/kp.v; then
     MISS=0
     v=$(cat /tmp/kp.v)
     if [ "$SHOWN" != live ] || [ "$v" != "$V" ]; then
       if get p.png /tmp/kp.png; then
+        : > /tmp/riki.shown     # 换图这一两秒不认点击，免得点到旧位置的卡
         [ "$SHOWN" = live ] && draw /tmp/kp.png || draw /tmp/kp.png full
-        # 刚连上时顺手存好断线画面和时差
-        [ "$SHOWN" = live ] || {
-          get off.png /tmp/kp.off && ! cmp -s /tmp/kp.off $D/off.png && cp /tmp/kp.off $D/off.png
-          get t /tmp/kp.t && echo $(($(cat /tmp/kp.t) - $(date +%s))) > $D/offset
-        }
         SHOWN=live; V=$v; echo $v > /tmp/riki.shown
+        # 顺手备好断线画面和时差；变了才写，少磨闪存
+        get off.png /tmp/kp.off && ! cmp -s /tmp/kp.off $D/off.png && cp /tmp/kp.off $D/off.png
+        get t /tmp/kp.t && {
+          o=$(($(cat /tmp/kp.t) - $(date +%s))); o0=$(cat $D/offset 2>/dev/null || echo 999999)
+          [ $((o - o0)) -gt 5 ] || [ $((o0 - o)) -gt 5 ] && echo $o > $D/offset
+        }
       fi
     fi
   else

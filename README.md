@@ -26,7 +26,7 @@
 ## 需要什么
 
 - 已越狱、带 KMC（能在主页点 `.sh` 运行，自带 `/var/local/kmc/bin/fbink`）的 Kindle。只在 Paperwhite 3（固件 5.16.2.1.1，1072×1448）上试过，别的型号屏幕尺寸和 USB 架构可能不同。
-- 装了 Google Chrome 和 Python 3.9 以上的 Mac；没有第三方 Python 依赖。
+- 装了 Google Chrome 和 Python 3.10 以上的 Mac；没有第三方 Python 依赖。
 
 ## 安装
 

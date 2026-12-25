@@ -5,6 +5,9 @@ cd "$(dirname "$0")"
 L=com.guinsoo.riki; P="$HOME/Library/LaunchAgents/$L.plist"
 launchctl bootout "gui/$(id -u)/$L" 2>/dev/null || true
 [ "$1" = uninstall ] && { mv "$P" "$HOME/.Trash/"; echo "已卸载"; exit; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "需要 Python 3.10 以上"; exit 1; }
+[ -d "/Applications/Google Chrome.app" ] || { echo "需要先装 Google Chrome"; exit 1; }
+mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$P" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -87,7 +87,7 @@ function card(x,big){return `<div data-id="${esc(x.id||x.name)}" class="c ${big?
 function draw(el,sc){
  const l=sc.list,w=l.filter(needs),r=l.filter(x=>x.st=='run'||x.st=='stuck');
  let mid;
- if(sc.off||!l.length)mid=`<div class="night${sc.off?'':' low'}"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':'没有会话在跑'}</p></div>`;
+ if(sc.off||!l.length)mid=`<div class="night${sc.off?'':' low'}"><div class="nc">13:20</div><p>12 月 25 日 周五</p>${night()}<p>${sc.off?'没连上 Mac':esc(sc.warn||'没有会话在跑')}</p></div>`;
  else{const keep=new Set;let h=0;
   // 顺序 = iTerm 标签页的顺序。放不下时先留等你的，再留完成的；大卡至少 56 高，小卡 46，间隔 5
   for(const x of [...l].sort((a,b)=>ORDER[a.st]-ORDER[b.st])){h+=(isBig(x)?56:46)+5;if(h>364)break;keep.add(x)}
