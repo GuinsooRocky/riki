@@ -4,7 +4,7 @@
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import datetime, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
+import ctypes, datetime, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
@@ -16,6 +16,8 @@ DONE_KEEP_H = 3     # 停下来超过这么久就不再列
 DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变睡猫时钟
 CALM_SEC = 120      # 平时多久刷一次屏（墨水屏刷新次数有限）；会话状态变了不等，马上刷
 state = {'v': '', 'png': b'', 'off': b'', 'ok': 0}
+MEM_WARN = 800      # 画一次图超过这么多 MB，或自己超过 200MB，就在屏上写出来
+mem = {'peak': 0, 'n': 0, 'day': '', 'warn': ''}
 cards = {}          # 画面版本 → [[会话号, 左, 上, 右, 下]]，点 Kindle 时用来认是哪张卡
 
 
@@ -182,7 +184,7 @@ def page(rows, off=False):
     d = datetime.datetime.now()
     if off or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
     data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows]
-    js = json.dumps([{'cap': '', 'list': data, 'off': off}], ensure_ascii=False).replace('</', '<\\/')
+    js = json.dumps([{'cap': '', 'list': data, 'off': off, 'warn': mem['warn']}], ensure_ascii=False).replace('</', '<\\/')
     h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
     if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
     # 断线画面的时间日期留空，由 Kindle 自己填
@@ -192,14 +194,49 @@ def page(rows, off=False):
     return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
 
 
+def footprint(pid):
+    """进程真实占用的内存（字节），共用的部分不重复算。"""
+    buf = (ctypes.c_uint64 * 40)()
+    ok = ctypes.CDLL('/usr/lib/libproc.dylib').proc_pid_rusage(pid, 2, ctypes.byref(buf)) == 0
+    return buf[9] if ok else 0
+
+
+def children(mark):
+    out = subprocess.run(['pgrep', '-f', mark], capture_output=True, text=True).stdout
+    return [int(p) for p in out.split()]
+
+
+def watch_memory(mark, done):
+    """画图期间盯着 Chrome 占多少；画完还没退的直接结束掉。每天往日志记一行，超了就上屏。"""
+    peak = 0
+    while not done.wait(0.1):
+        peak = max(peak, sum(footprint(p) for p in children(mark)) // 1_000_000)
+    time.sleep(2)
+    left = children(mark)
+    for p in left:
+        try: os.kill(p, 9)
+        except OSError: pass
+    me, day = footprint(os.getpid()) // 1_000_000, time.strftime('%m-%d')
+    if day != mem['day']:
+        if mem['day']: print(mem['day'], f"画图 {mem['n']} 次，单次最高 {mem['peak']}MB", flush=True)
+        mem.update(day=day, peak=0, n=0)
+    mem['n'] += 1
+    mem['peak'] = max(mem['peak'], peak)
+    mem['warn'] = f'画图占 {peak}MB' if peak > MEM_WARN else f'面板占 {me}MB' if me > 200 else ''
+    if mem['warn'] or left: print(time.strftime('%m-%d %T'), mem['warn'], f'没退干净 {len(left)} 个，已结束' if left else '', flush=True)
+
+
 def shoot(html):
     """返回 (图, 每张卡的位置)。位置由页面用 console.log 报出来。"""
     with tempfile.TemporaryDirectory() as t:
         open(f'{t}/p.html', 'w', encoding='utf8').write(html)
-        r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
+        done = threading.Event()
+        threading.Thread(target=watch_memory, args=(f'{t}/u', done), daemon=True).start()
+        try: r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
                         f'--user-data-dir={t}/u', '--force-device-scale-factor=3', '--window-size=357,482',
                         '--virtual-time-budget=1000', f'--screenshot={t}/p.png', f'file://{t}/p.html?shot=0'],
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        finally: done.set()
         m = re.search(rb'riki-cards:(\[.*?\])!', r.stderr)
         return open(f'{t}/p.png', 'rb').read(), json.loads(m[1]) if m else []
 
@@ -218,11 +255,29 @@ def reveal(sid):
         print(time.strftime('%T'), '点了', s.get('name'), '→', m[1] if m else '不在 iTerm 里', flush=True)
 
 
+APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music', 'lark': 'com.electron.lark'}
+
+
+def press(key):
+    """底部按钮。App：不在前面就调出来，已经在前面就收起。播放/暂停：等于按键盘上的播放键。"""
+    if key == 'play' and subprocess.run(['pgrep', '-f', 'NeteaseMusic.app/Contents/MacOS'], stdout=subprocess.DEVNULL).returncode:
+        subprocess.run(['open', '-b', APPS['music']])   # 网易云没开时，播放键会把苹果的「音乐」叫出来，所以先开网易云
+    elif key == 'play':
+        ctypes.CDLL('/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote').MRMediaRemoteSendCommand(2, None)
+    else:
+        app = APPS[key]
+        r = subprocess.run(['osascript', '-l', 'JavaScript', '-e', f"""ObjC.import('AppKit');
+var a = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+a.bundleIdentifier.js == '{app}' ? (a.hide, 'hidden') : ''"""], capture_output=True, text=True, timeout=10)
+        if 'hidden' not in r.stdout: subprocess.run(['open', '-b', app])
+    print(time.strftime('%T'), '按了', key, flush=True)
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         m = re.fullmatch(r'/tap/(\w+)/(\d+)/(\d+)', self.path)
         hit = m and next((c for c in cards.get(m[1], []) if c[1] <= int(m[2]) <= c[3] and c[2] <= int(m[3]) <= c[4]), None)
-        if hit: threading.Thread(target=reveal, args=(hit[0],), daemon=True).start()
+        if hit: threading.Thread(target=press if hit[0] in (*APPS, 'play') else reveal, args=(hit[0],), daemon=True).start()
         # 太久没成功出图就不报版本号，让 Kindle 自己切到睡猫，别停在旧时间上
         v = state['v'] if time.time() - state['ok'] < 180 else ''
         body = {'/v': v.encode(), '/p.png': state['png'], '/off.png': state['off'],
