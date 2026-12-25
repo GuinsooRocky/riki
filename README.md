@@ -4,10 +4,11 @@
 
 ![预览](docs/preview.png)
 
-- **黑底大字**：在等你、或已经完成，该你看的
+- **黑底大字**：该你看的。「等你」「出错停了」带白底标签，「完成」不带
 - **白底小字**：正在干活，不用管；派了子 agent 会写几个
-- **虚线框**：10 分钟没动静，可能卡住
-- **睡猫时钟**：没有会话在跑，或没连上 Mac
+- **虚线框**：手上没有命令在跑，又 10 分钟没动静，可能卡住
+- **睡猫时钟**：全部完成超过 10 分钟、没有会话，或没连上 Mac
+- **点一张卡**：Mac 上的 iTerm 切到那个会话（用 iTerm2 自带的 `iterm2:reveal` 链接，会话要开在 iTerm 里）
 
 只走 USB 数据线，Kindle 不用联网，内容不出你的 Mac。不需要给 Claude Code 加钩子。
 
@@ -39,6 +40,8 @@
 - 想看书：`python3 device/ksh.py 'setsid sh /var/local/riki/panel.sh book </dev/null >/dev/null 2>&1 &'`，重启回到面板。
 - 彻底卸载：`python3 device/ksh.py 'mntroot rw; rm /etc/upstart/riki.conf /etc/upstart/riki-usb.conf; mntroot ro; reboot'`，Mac 端 `sh install.sh uninstall`。
 - Kindle 会在 USB 网口上开一个**没有密码的 root telnet**，只监听 USB 那个地址，但插到谁的电脑上谁就能进。
+- 插着电时，电量到 80% 就停充，掉到 75% 再充，免得常年满电把电池撑鼓。停充时整机仍用 USB 供电。这是直接写充电芯片的开关，只在 PW3 上试过。
+- 面板在系统主页出来之前就接管屏幕，所以越狱自带的 `emergency.sh` 救援脚本开机时不会运行。
 - 不要在越狱的 Kindle 上恢复出厂设置，越狱会没。
 - 会话记录是 Claude Code 的内部格式，它升级后面板可能要跟着改。
 

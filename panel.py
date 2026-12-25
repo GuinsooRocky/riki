@@ -10,26 +10,30 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 ADDR = ('192.168.15.201', 8015)
-STUCK_MIN = 10      # 忙着但这么久没新动静 → 可能卡住
+STUCK_MIN = 10      # 忙着、手上没活、这么久没新动静 → 可能卡住
 KID_QUIET_MIN = 15  # 子 agent 这么久没动静就不算在跑
-DONE_KEEP_H = 3     # 完成超过这么久就不再列
-state = {'v': '', 'png': b'', 'off': b''}
+DONE_KEEP_H = 3     # 停下来超过这么久就不再列
+DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变睡猫时钟
+state = {'v': '', 'png': b'', 'off': b'', 'ok': 0}
+cards = {}          # 画面版本 → [[会话号, 左, 上, 右, 下]]，点 Kindle 时用来认是哪张卡
 
 
 def tail_events(path, size=300_000, side=False):
-    with open(path, 'rb') as f:
-        n = os.path.getsize(path)
-        f.seek(max(0, n - size))
-        lines = f.read().split(b'\n')
-    out = []
-    for l in lines[1 if n > size else 0:]:
-        try:
-            d = json.loads(l)
-        except ValueError:
-            continue
-        if d.get('type') in ('assistant', 'user') and (side or not d.get('isSidechain')):
-            out.append(d)
-    return out
+    n = os.path.getsize(path)
+    while True:
+        with open(path, 'rb') as f:
+            f.seek(max(0, n - size))
+            lines = f.read().split(b'\n')
+        out = []
+        for l in lines[1 if n > size else 0:]:
+            try:
+                d = json.loads(l)
+            except ValueError:
+                continue
+            if d.get('type') in ('assistant', 'user') and (side or not d.get('isSidechain')):
+                out.append(d)
+        if out or n <= size or size > 20_000_000: return out
+        size *= 8   # 末尾是一条超长的记录，往前多读一段
 
 
 def step(name, i):
@@ -43,21 +47,28 @@ def step(name, i):
         return '跑 ' + re.split(r'\n|;|&&|\|', cmd)[0].strip()[:60]
     if name in ('WebSearch', 'WebFetch'): return '查资料'
     if name in ('Agent', 'Task'): return '派活：' + (i.get('description') or '')
+    if name == 'Yield': return '等后台任务'
     if name == 'Skill': return '用 ' + (i.get('skill') or '')
     if 'chrome' in name: return '操作浏览器'
     return name.split('__')[-1]
 
 
-def last_line(text, question=False):
-    """取一句能看懂的话：问题取最后一句问句，否则取第一行。"""
+def plain(text):
     text = re.sub(r'```.*?```', '', text, flags=re.S)
     lines = [re.sub(r'^[#>\-\s\d.]+|[*`]', '', l).strip() for l in text.split('\n')]
-    lines = [l for l in lines if l]
-    if not lines: return ''
-    if question:
-        q = [l for l in lines if re.search(r'[？?]', l)]
-        return re.split(r'(?<=[。！])', q[-1])[-1] or q[-1] if q else lines[-1]
-    return lines[0]
+    return [l for l in lines if l]
+
+
+def first_line(text):
+    return (plain(text) or [''])[0]
+
+
+def asking(text):
+    """最后三行里在问用户的那一句；没在问返回空。"""
+    for l in reversed(plain(text)[-3:]):
+        for part in reversed(re.findall(r'[^。！？?!]*[。！？?!]?', l)):
+            if re.search(r'[？?]$', part): return part.strip()
+    return ''
 
 
 def running_kids(session_jsonl, now):
@@ -82,39 +93,52 @@ def read_session(s, now):
         return None
     name = s.get('name') or os.path.basename(s.get('cwd', '')) or '会话'
     since = (s.get('statusUpdatedAt') or s.get('updatedAt') or 0) / 1000
-    st, tool, said, pending, mtime, kids = s.get('status'), '', '', None, since, 0
+    st, mtime, kids = s.get('status'), since, 0
+    said, tool, opened, failed = '', '', {}, False   # opened：发出去还没返回的工具
     p = glob.glob(f"{HOME}/.claude/projects/*/{s['sessionId']}.jsonl")
     if p:
         mtime = os.path.getmtime(p[0])
         kids = running_kids(p[0], now)
         for d in tail_events(p[0]):
             c = (d.get('message') or {}).get('content')
-            for b in c if isinstance(c, list) else []:
+            blocks = [{'type': 'text', 'text': c}] if isinstance(c, str) else c or []
+            if d['type'] == 'user' and not d.get('isMeta') and not any(b.get('type') == 'tool_result' for b in blocks):
+                said, tool, opened = '', '', {}     # 新一轮，上一轮的动作作废
+            failed = bool(d.get('isApiErrorMessage'))
+            for b in blocks:
                 if b.get('type') == 'text' and d['type'] == 'assistant':
                     said = b['text']
                 elif b.get('type') == 'tool_use':
-                    pending, tool = b, step(b['name'], b.get('input') or {})
-                elif b.get('type') == 'tool_result' and pending and b.get('tool_use_id') == pending['id']:
-                    pending = None
-    row = lambda kind, text, t: {'st': kind, 'name': name, 'text': text, 'min': max(0, int((now - t) // 60)), 'kids': kids}
-    if pending and pending['name'] in ('AskUserQuestion', 'ExitPlanMode'):
-        q = (pending['input'].get('questions') or [{}])[0].get('question') or '方案写好了，等你点头'
-        return row('wait', '问你：' + q, mtime)
+                    opened[b['id']] = b
+                    tool = step(b['name'], b.get('input') or {})
+                elif b.get('type') == 'tool_result':
+                    opened.pop(b.get('tool_use_id'), None)
+    row = lambda kind, text, t: {'st': kind, 'name': name, 'text': text, 'min': max(0, int((now - t) // 60)),
+                                 'kids': kids, 'id': s['sessionId']}
+    first = next(iter(opened.values()), None)
+    if first: tool = step(first['name'], first.get('input') or {})
+    for b in opened.values():
+        if b['name'] in ('AskUserQuestion', 'ExitPlanMode'):
+            q = ((b.get('input') or {}).get('questions') or [{}])[0].get('question') or '方案写好了，等你点头'
+            return row('wait', '问你：' + q, mtime)
     if st == 'waiting':
         return row('wait', '要你确认：' + (tool or s.get('waitingFor') or ''), since)
-    if st in ('busy', 'shell'):
+    if st in ('busy', 'shell') or st is None and now - mtime < 60:
         t = (s.get('promptedAt') or since * 1000) / 1000
         quiet = int((now - max(mtime, since)) // 60)
-        if st == 'busy' and quiet >= STUCK_MIN and not kids:
-            return row('stuck', f'{tool}，{quiet} 分钟没动静', t)
-        return row('run', tool if st == 'busy' else last_line(said), t)
-    if re.search(r'[？?]\s*[*）)]*\s*$', said.strip()[-6:]):
-        return row('wait', '问你：' + last_line(said, True), since)
+        if st == 'shell': return row('run', first_line(said), t)
+        if quiet < STUCK_MIN or kids: return row('run', tool or '正在想', t)
+        if first: return row('run', f'{tool}，已 {quiet} 分钟', t)
+        return row('stuck', f'{quiet} 分钟没动静', t)
+    if st is None or not said:      # 没登记状态又没在动，或刚开还没说过话
+        return None
     if kids:    # 话说完了，但派出去的还没回来
-        return row('run', last_line(said), (s.get('promptedAt') or since * 1000) / 1000)
+        return row('run', first_line(said), (s.get('promptedAt') or since * 1000) / 1000)
     if now - since > DONE_KEEP_H * 3600:
         return None
-    return row('done', last_line(said), since)
+    if failed: return row('err', first_line(said), since)
+    q = asking(said)
+    return row('wait', '问你：' + q, since) if q else row('done', first_line(said), since)
 
 
 def collect():
@@ -129,11 +153,11 @@ def collect():
 
 
 def page(rows, off=False):
-    """拿 demo.html 当模板，把示例数据换成真的。没有在跑、也没有等你的 → 睡猫时钟。"""
+    """拿 demo.html 当模板，把示例数据换成真的。全都完成有一会儿了 → 睡猫时钟。"""
     h = open(f'{HERE}/demo.html', encoding='utf8').read()
     d = datetime.datetime.now()
-    if off or all(r['st'] == 'done' for r in rows): rows = []
-    data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids')} for r in rows]
+    if off or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
+    data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows]
     js = json.dumps([{'cap': '', 'list': data, 'off': off}], ensure_ascii=False).replace('</', '<\\/')
     h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
     if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
@@ -145,21 +169,43 @@ def page(rows, off=False):
 
 
 def shoot(html):
+    """返回 (图, 每张卡的位置)。位置由页面用 console.log 报出来。"""
     with tempfile.TemporaryDirectory() as t:
         open(f'{t}/p.html', 'w', encoding='utf8').write(html)
-        subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
+        r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
                         f'--user-data-dir={t}/u', '--force-device-scale-factor=3', '--window-size=357,482',
                         '--virtual-time-budget=1000', f'--screenshot={t}/p.png', f'file://{t}/p.html?shot=0'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-        return open(f'{t}/p.png', 'rb').read()
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        m = re.search(rb'riki-cards:(\[.*?\])!', r.stderr)
+        return open(f'{t}/p.png', 'rb').read(), json.loads(m[1]) if m else []
+
+
+def reveal(sid):
+    """把这个会话的 iTerm 标签页切到前面。"""
+    for f in glob.glob(f'{HOME}/.claude/sessions/*.json'):
+        try:
+            s = json.load(open(f))
+        except (OSError, ValueError):
+            continue
+        if s.get('sessionId') != sid: continue
+        env = subprocess.run(['ps', 'eww', '-o', 'command=', '-p', str(s['pid'])], capture_output=True, text=True).stdout
+        m = re.search(r'\bITERM_SESSION_ID=([\w:-]+)', env)
+        if m: subprocess.run(['open', f'iterm2:reveal?sessionid={m[1]}'])
+        print(time.strftime('%T'), '点了', s.get('name'), '→', m[1] if m else '不在 iTerm 里', flush=True)
 
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = {'/v': state['v'].encode(), '/p.png': state['png'], '/off.png': state['off'],
+        m = re.fullmatch(r'/tap/(\w+)/(\d+)/(\d+)', self.path)
+        hit = m and next((c for c in cards.get(m[1], []) if c[1] <= int(m[2]) <= c[3] and c[2] <= int(m[3]) <= c[4]), None)
+        if hit: threading.Thread(target=reveal, args=(hit[0],), daemon=True).start()
+        # 太久没成功出图就不报版本号，让 Kindle 自己切到睡猫，别停在旧时间上
+        v = state['v'] if time.time() - state['ok'] < 180 else ''
+        body = {'/v': v.encode(), '/p.png': state['png'], '/off.png': state['off'],
                 '/t': str(int(time.time() + datetime.datetime.now().astimezone().utcoffset().total_seconds())).encode()}.get(self.path)
         if self.path in ('/panel.sh', '/riki.conf', '/riki-usb.conf', '/clock.ttf'):
             body = open(f'{HERE}/device{self.path}', 'rb').read()
+        if hit: body = 'top={2},left={1},width={0},height={3}'.format(hit[3] - hit[1], hit[1], hit[2], hit[4] - hit[2]).encode()    # Kindle 拿去闪一下反色
         self.send_response(200 if body else 404)
         self.send_header('Content-Length', str(len(body or b'')))
         self.end_headers()
@@ -178,15 +224,19 @@ def serve():
 
 def main():
     threading.Thread(target=serve, daemon=True).start()
-    state['off'] = shoot(page([], off=True))
+    state['off'] = shoot(page([], off=True))[0]
     last = None
     while True:
         try:
             html = page(collect())
             key = hashlib.md5(html.encode()).hexdigest()
             if key != last:
-                state['png'] = shoot(html)
-                state['v'] = last = key
+                png, pos = shoot(html)
+                cards[key] = pos
+                for old in list(cards)[:-20]: del cards[old]
+                state['png'], state['v'] = png, key
+                last = key
+            state['ok'] = time.time()
         except Exception as e:      # 模板改坏或渲染失败：保留上一张，继续跑
             print(time.strftime('%T'), repr(e), flush=True)
         time.sleep(5)
@@ -196,8 +246,8 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['--once']:
         rows = collect()
         print(json.dumps(rows, ensure_ascii=False, indent=1))
-        open(f'{sys.argv[2]}/live.png', 'wb').write(shoot(page(rows)))
-        open(f'{sys.argv[2]}/none.png', 'wb').write(shoot(page([])))
-        open(f'{sys.argv[2]}/off.png', 'wb').write(shoot(page([], off=True)))
+        open(f'{sys.argv[2]}/live.png', 'wb').write(shoot(page(rows))[0])
+        open(f'{sys.argv[2]}/none.png', 'wb').write(shoot(page([]))[0])
+        open(f'{sys.argv[2]}/off.png', 'wb').write(shoot(page([], off=True))[0])
     else:
         main()
