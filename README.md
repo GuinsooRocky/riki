@@ -1,0 +1,53 @@
+# riki
+
+把一台越狱的旧 Kindle 变成 Mac 桌边的状态屏：每个 Claude Code 会话在干嘛、哪个在等你，瞄一眼就知道。
+
+![预览](docs/preview.png)
+
+- **黑底大字**：在等你、或已经完成，该你看的
+- **白底小字**：正在干活，不用管；派了子 agent 会写几个
+- **虚线框**：10 分钟没动静，可能卡住
+- **睡猫时钟**：没有会话在跑，或没连上 Mac
+
+只走 USB 数据线，Kindle 不用联网，内容不出你的 Mac。不需要给 Claude Code 加钩子。
+
+## 怎么工作
+
+```
+~/.claude 里的会话记录 → panel.py（套 demo.html 渲成图） → USB 网口 → Kindle 上的 fbink 画出来
+```
+
+- `panel.py` 每 5 秒读一次 `~/.claude/sessions/*.json` 和会话记录，画面变了才用无界面 Chrome 渲一张新图，在 `192.168.15.201:8015` 上提供，这个地址只在 USB 网口上有。
+- Kindle 用系统自带的开关（`com.lab126.volumd useUsbForNetwork`）把 USB 口从 U 盘切成网卡，并给 Mac 自动分配地址。不需要第三方 usbnet 包，Mac 也不用改网络设置。
+
+## 需要什么
+
+- 已越狱、带 KMC（能在主页点 `.sh` 运行，自带 `/var/local/kmc/bin/fbink`）的 Kindle。只在 Paperwhite 3（固件 5.16.2.1.1，1072×1448）上试过，别的型号屏幕尺寸和 USB 架构可能不同。
+- 装了 Google Chrome 和 Python 3.9 以上的 Mac；没有第三方 Python 依赖。
+
+## 安装
+
+1. Mac：`sh install.sh`
+2. Kindle 插上 Mac，把 `device/` 里的 `panel.sh`、`clock.ttf`、`riki.conf`、`riki-usb.conf` 拷到 Kindle 盘根目录的 `riki/` 文件夹，把 `device/RIKI.sh` 拷到 `documents/`。
+3. 弹出 Kindle（线不用拔），在主页点 `RIKI`。
+
+之后开机自动进面板。更新 Kindle 端：`sh device/install.sh`。
+
+## 装之前要知道
+
+- **开机后就是面板，看不到 Kindle 原来的主页**，插上电脑也不再是 U 盘。
+- 想看书：`python3 device/ksh.py 'setsid sh /var/local/riki/panel.sh book </dev/null >/dev/null 2>&1 &'`，重启回到面板。
+- 彻底卸载：`python3 device/ksh.py 'mntroot rw; rm /etc/upstart/riki.conf /etc/upstart/riki-usb.conf; mntroot ro; reboot'`，Mac 端 `sh install.sh uninstall`。
+- Kindle 会在 USB 网口上开一个**没有密码的 root telnet**，只监听 USB 那个地址，但插到谁的电脑上谁就能进。
+- 不要在越狱的 Kindle 上恢复出厂设置，越狱会没。
+- 会话记录是 Claude Code 的内部格式，它升级后面板可能要跟着改。
+
+## 改样子
+
+直接用浏览器打开 `demo.html` 改，里面并排放着各种情况。面板拿它当模板，保存后十几秒 Kindle 就跟着变。`SCENES` 那段示例数据的写法要保留。
+
+## 许可
+
+代码 MIT。内嵌的[缝合像素字体](https://github.com/TakWolf/fusion-pixel-font)用 SIL OFL 1.1，见 `licenses/`。
+
+和 Amazon、Anthropic 没有关系。

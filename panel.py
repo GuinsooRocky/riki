@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Mac 端：读 Claude Code 会话状态 → 套 demo.html 的样子渲成图 → 只在 USB 网口上给 Kindle 取。
+
+panel.py           常驻
+panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
+"""
+import datetime, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOME = os.path.expanduser('~')
+CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+ADDR = ('192.168.15.201', 8015)
+STUCK_MIN = 10      # 忙着但这么久没新动静 → 可能卡住
+KID_QUIET_MIN = 15  # 子 agent 这么久没动静就不算在跑
+DONE_KEEP_H = 3     # 完成超过这么久就不再列
+state = {'v': '', 'png': b'', 'off': b''}
+
+
+def tail_events(path, size=300_000, side=False):
+    with open(path, 'rb') as f:
+        n = os.path.getsize(path)
+        f.seek(max(0, n - size))
+        lines = f.read().split(b'\n')
+    out = []
+    for l in lines[1 if n > size else 0:]:
+        try:
+            d = json.loads(l)
+        except ValueError:
+            continue
+        if d.get('type') in ('assistant', 'user') and (side or not d.get('isSidechain')):
+            out.append(d)
+    return out
+
+
+def step(name, i):
+    base = os.path.basename(i.get('file_path') or '')
+    if name in ('Edit', 'Write', 'NotebookEdit'): return f'改 {base}'
+    if name == 'Read': return f'读 {base}'
+    if name == 'Bash':
+        if i.get('description'): return i['description']
+        # 去掉开头的 cd、变量赋值和注释，只留真正在跑的那条
+        cmd = re.sub(r'^\s*(#.*\n\s*|(cd\s+|\w+=)\S+\s*(&&|;|\n)\s*)*', '', i.get('command') or '')
+        return '跑 ' + re.split(r'\n|;|&&|\|', cmd)[0].strip()[:60]
+    if name in ('WebSearch', 'WebFetch'): return '查资料'
+    if name in ('Agent', 'Task'): return '派活：' + (i.get('description') or '')
+    if name == 'Skill': return '用 ' + (i.get('skill') or '')
+    if 'chrome' in name: return '操作浏览器'
+    return name.split('__')[-1]
+
+
+def last_line(text, question=False):
+    """取一句能看懂的话：问题取最后一句问句，否则取第一行。"""
+    text = re.sub(r'```.*?```', '', text, flags=re.S)
+    lines = [re.sub(r'^[#>\-\s\d.]+|[*`]', '', l).strip() for l in text.split('\n')]
+    lines = [l for l in lines if l]
+    if not lines: return ''
+    if question:
+        q = [l for l in lines if re.search(r'[？?]', l)]
+        return re.split(r'(?<=[。！])', q[-1])[-1] or q[-1] if q else lines[-1]
+    return lines[0]
+
+
+def running_kids(session_jsonl, now):
+    """还在跑的子 agent 个数：近期有动静，且最后一条不是收尾的话。"""
+    n = 0
+    for f in glob.glob(session_jsonl[:-6] + '/subagents/agent-*.jsonl'):
+        try:
+            if now - os.path.getmtime(f) > KID_QUIET_MIN * 60: continue
+            ev = tail_events(f, 200_000, side=True)
+        except OSError:
+            continue
+        m = ev[-1].get('message') or {} if ev else {}
+        n += not (m.get('role') == 'assistant' and m.get('stop_reason') == 'end_turn')
+    return n
+
+
+def read_session(s, now):
+    """返回 {st,name,text,min}；不该列出来的返回 None。"""
+    try:
+        os.kill(s['pid'], 0)
+    except OSError:
+        return None
+    name = s.get('name') or os.path.basename(s.get('cwd', '')) or '会话'
+    since = (s.get('statusUpdatedAt') or s.get('updatedAt') or 0) / 1000
+    st, tool, said, pending, mtime, kids = s.get('status'), '', '', None, since, 0
+    p = glob.glob(f"{HOME}/.claude/projects/*/{s['sessionId']}.jsonl")
+    if p:
+        mtime = os.path.getmtime(p[0])
+        kids = running_kids(p[0], now)
+        for d in tail_events(p[0]):
+            c = (d.get('message') or {}).get('content')
+            for b in c if isinstance(c, list) else []:
+                if b.get('type') == 'text' and d['type'] == 'assistant':
+                    said = b['text']
+                elif b.get('type') == 'tool_use':
+                    pending, tool = b, step(b['name'], b.get('input') or {})
+                elif b.get('type') == 'tool_result' and pending and b.get('tool_use_id') == pending['id']:
+                    pending = None
+    row = lambda kind, text, t: {'st': kind, 'name': name, 'text': text, 'min': max(0, int((now - t) // 60)), 'kids': kids}
+    if pending and pending['name'] in ('AskUserQuestion', 'ExitPlanMode'):
+        q = (pending['input'].get('questions') or [{}])[0].get('question') or '方案写好了，等你点头'
+        return row('wait', '问你：' + q, mtime)
+    if st == 'waiting':
+        return row('wait', '要你确认：' + (tool or s.get('waitingFor') or ''), since)
+    if st in ('busy', 'shell'):
+        t = (s.get('promptedAt') or since * 1000) / 1000
+        quiet = int((now - max(mtime, since)) // 60)
+        if st == 'busy' and quiet >= STUCK_MIN and not kids:
+            return row('stuck', f'{tool}，{quiet} 分钟没动静', t)
+        return row('run', tool if st == 'busy' else last_line(said), t)
+    if re.search(r'[？?]\s*[*）)]*\s*$', said.strip()[-6:]):
+        return row('wait', '问你：' + last_line(said, True), since)
+    if kids:    # 话说完了，但派出去的还没回来
+        return row('run', last_line(said), (s.get('promptedAt') or since * 1000) / 1000)
+    if now - since > DONE_KEEP_H * 3600:
+        return None
+    return row('done', last_line(said), since)
+
+
+def collect():
+    now, out = time.time(), []
+    for f in glob.glob(f'{HOME}/.claude/sessions/*.json'):
+        try:
+            r = read_session(json.load(open(f)), now)
+        except (OSError, ValueError, KeyError):
+            continue    # 文件正写到一半，下一轮再读
+        if r: out.append(r)
+    return out
+
+
+def page(rows, off=False):
+    """拿 demo.html 当模板，把示例数据换成真的。没有在跑、也没有等你的 → 睡猫时钟。"""
+    h = open(f'{HERE}/demo.html', encoding='utf8').read()
+    d = datetime.datetime.now()
+    if off or all(r['st'] == 'done' for r in rows): rows = []
+    data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids')} for r in rows]
+    js = json.dumps([{'cap': '', 'list': data, 'off': off}], ensure_ascii=False).replace('</', '<\\/')
+    h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
+    if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
+    # 断线画面的时间日期留空，由 Kindle 自己填
+    h = re.sub(r'13:20', '&nbsp;' if off else d.strftime('%H:%M'), h)
+    h = re.sub(r'\d+ 月 \d+ 日 周.', '&nbsp;' if off else
+               f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}', h)
+    return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
+
+
+def shoot(html):
+    with tempfile.TemporaryDirectory() as t:
+        open(f'{t}/p.html', 'w', encoding='utf8').write(html)
+        subprocess.run([CHROME, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
+                        f'--user-data-dir={t}/u', '--force-device-scale-factor=3', '--window-size=357,482',
+                        '--virtual-time-budget=1000', f'--screenshot={t}/p.png', f'file://{t}/p.html?shot=0'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        return open(f'{t}/p.png', 'rb').read()
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = {'/v': state['v'].encode(), '/p.png': state['png'], '/off.png': state['off'],
+                '/t': str(int(time.time() + datetime.datetime.now().astimezone().utcoffset().total_seconds())).encode()}.get(self.path)
+        if self.path in ('/panel.sh', '/riki.conf', '/riki-usb.conf', '/clock.ttf'):
+            body = open(f'{HERE}/device{self.path}', 'rb').read()
+        self.send_response(200 if body else 404)
+        self.send_header('Content-Length', str(len(body or b'')))
+        self.end_headers()
+        self.wfile.write(body or b'')
+
+    def log_message(self, *a): pass
+
+
+def serve():
+    while True:     # 网口随插拔出现/消失，绑不上就等
+        try:
+            http.server.ThreadingHTTPServer(ADDR, H).serve_forever()
+        except OSError:
+            time.sleep(3)
+
+
+def main():
+    threading.Thread(target=serve, daemon=True).start()
+    state['off'] = shoot(page([], off=True))
+    last = None
+    while True:
+        try:
+            html = page(collect())
+            key = hashlib.md5(html.encode()).hexdigest()
+            if key != last:
+                state['png'] = shoot(html)
+                state['v'] = last = key
+        except Exception as e:      # 模板改坏或渲染失败：保留上一张，继续跑
+            print(time.strftime('%T'), repr(e), flush=True)
+        time.sleep(5)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--once']:
+        rows = collect()
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        open(f'{sys.argv[2]}/live.png', 'wb').write(shoot(page(rows)))
+        open(f'{sys.argv[2]}/none.png', 'wb').write(shoot(page([])))
+        open(f'{sys.argv[2]}/off.png', 'wb').write(shoot(page([], off=True)))
+    else:
+        main()
