@@ -161,7 +161,7 @@ tabs = []           # iTerm 里各标签页的 tty，按窗口里的顺序：从
 
 
 def in_tab_order(rows):
-    r = subprocess.run(['osascript', '-e', '''if application "iTerm2" is not running then return ""
+    try: r = subprocess.run(['osascript', '-e', '''if application "iTerm2" is not running then return ""
 tell application "iTerm2"
 set o to ""
 repeat with w in windows
@@ -172,8 +172,10 @@ end repeat
 end repeat
 end repeat
 return o
-end tell'''], capture_output=True, text=True, timeout=30)
-    if r.returncode: print(time.strftime('%T'), '读不到 iTerm 标签页顺序', r.stderr.strip(), flush=True)
+end tell'''], capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired: r = None      # 读不到就沿用上次的顺序，别耽误出图
+    if r is None: print(time.strftime('%T'), '读 iTerm 标签页顺序超时', flush=True)
+    elif r.returncode: print(time.strftime('%T'), '读不到 iTerm 标签页顺序', r.stderr.strip(), flush=True)
     else: tabs[:] = [l.split('/')[-1] for l in sorted(r.stdout.split('\n'), key=lambda l: int((l.split() or [0])[0])) if l]
     return sorted(rows, key=lambda r: (tabs.index(r['tty']) if r['tty'] in tabs else 99, r['id']))
 
@@ -235,7 +237,7 @@ def shoot(html):
         try: r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--use-mock-keychain', '--password-store=basic',
                         f'--user-data-dir={t}/u', '--force-device-scale-factor=3', '--window-size=357,482',
                         '--virtual-time-budget=1000', f'--screenshot={t}/p.png', f'file://{t}/p.html?shot=0'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25)
         finally: done.set()
         m = re.search(rb'riki-cards:(\[.*?\])!', r.stderr)
         return open(f'{t}/p.png', 'rb').read(), json.loads(m[1]) if m else []
@@ -301,10 +303,17 @@ def serve():
             time.sleep(3)
 
 
+LAST = os.path.join(tempfile.gettempdir(), 'riki-last')
+
+
 def main():
+    try:
+        state['png'], state['off'] = open(LAST + '.png', 'rb').read(), open(LAST + '-off.png', 'rb').read()
+        state['v'], state['ok'] = hashlib.md5(state['png']).hexdigest(), time.time()
+    except OSError:
+        pass
     threading.Thread(target=serve, daemon=True).start()
-    state['off'] = shoot(page([], off=True))[0]
-    last = seen = None
+    last = seen = off = None
     while True:
         try:
             rows = collect()
@@ -320,8 +329,13 @@ def main():
                     for old in list(cards)[:-20]: del cards[old]
                     state['png'], state['v'] = png, key
                     last = key
+                    open(LAST + '.png', 'wb').write(png)
                 seen = now
             state['ok'] = time.time()
+            if off != now[1]:   # 断线画面，模板变了才重画
+                state['off'] = shoot(page([], off=True))[0]
+                open(LAST + '-off.png', 'wb').write(state['off'])
+                off = now[1]
         except Exception as e:      # 模板改坏或渲染失败：保留上一张，继续跑
             print(time.strftime('%T'), repr(e), flush=True)
         time.sleep(5)
