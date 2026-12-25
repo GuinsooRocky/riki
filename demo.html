@@ -60,7 +60,7 @@ const s=(st,name,text,min)=>({st,name,text,min});
 const W1=s('wait','blog','要你确认：运行 git push origin main',6),W2=s('wait','shop','问你：这批改动分一个 PR 还是两个？',2),
 R1={...s('run','shop','改 LoginForm.tsx',4),kids:3},R2=s('run','api','跑测试',11),R3=s('run','game','读 index.html',1),
 S1=s('stuck','crawler','抓网页，12 min 没动静',19),D1=s('done','site','首页配色改好了，三个页面都换成新变量',3),E1=s('err','docs','接口报错 529：服务繁忙',5);
-const KEYS=[['wechat','微信'],['music','音乐'],['play','播放/暂停']];
+const KEYS=[['wechat','信息'],['music','音乐'],['play','播放/暂停']];
 const SCENES=[
  {cap:'只有 1 个会话',list:[W1]},
  {cap:'只有 1 个会话，话比较长',list:[s('wait','草稿自动保存与恢复','问你：离开编辑页时先不提示，把已出的结果记在草稿里，回来还能接着用；另外三处文案已经改好，等合并',2)]},
