@@ -90,8 +90,8 @@ night() {  # 连不上 Mac：睡着的小龙。插着电就走时钟，拔了线
     MIN=$m
     w=$(date -u -d @$now +%u | sed 's/1/一/;s/2/二/;s/3/三/;s/4/四/;s/5/五/;s/6/六/;s/7/日/')
     d="$(date -u -d @$now +%m | sed 's/^0//') 月 $(date -u -d @$now +%d | sed 's/^0//') 日 周$w"
-    fbink -q -m -h -t regular=$FONT,px=288,top=78,padding=HORIZONTAL "$m"
-    fbink -q -m -h -t regular=$FONT,px=72,top=372,padding=HORIZONTAL "$d"
+    fbink -q -m -t regular=$FONT,px=288,top=78,padding=HORIZONTAL "$m"
+    fbink -q -m -t regular=$FONT,px=72,top=372,padding=HORIZONTAL "$d"
   fi
 }
 
