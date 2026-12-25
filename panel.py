@@ -202,7 +202,7 @@ end tell'''], capture_output=True, text=True, timeout=5)
     return sorted(rows, key=lambda r: (tabs.index(r['tty']) if r['tty'] in tabs else 99, r['id']))
 
 
-music = {'on': None}  # 正在放=True，停着=False，读不到=None（播放、暂停两个图标并排）
+music = {'on': None}  # 正在放=True，停着=False，读不到=None（按停着显示）
 wake = threading.Event()    # 按了播放键就叫醒主循环，不等下一个 5 秒
 
 
