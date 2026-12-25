@@ -30,7 +30,7 @@ if [ "$1" = tap ]; then   # 由面板拉起：手指按下就把坐标报给 Mac
     v=$(cat /tmp/riki.shown 2>/dev/null)
     [ -n "$DOWN" ] && [ -n "$v" ] || continue
     wget -q -T 4 -O /dev/null "$MAC/tap/$v/$X/$Y" 2>/dev/null || continue
-    { sleep 3; pkill -f '^sleep 8$'; } &    # 点中了：等 Mac 画好新图，叫醒面板马上取，不等满 8 秒
+    { for i in 1 2; do sleep 3; pkill -f '^sleep 8$'; done; } &    # 点中了：等 Mac 画好新图，叫醒面板马上取，不等满 8 秒
   done
   exit
 fi

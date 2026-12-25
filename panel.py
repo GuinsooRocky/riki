@@ -202,7 +202,7 @@ end tell'''], capture_output=True, text=True, timeout=5)
     return sorted(rows, key=lambda r: (tabs.index(r['tty']) if r['tty'] in tabs else 99, r['id']))
 
 
-music = {'on': None}  # 正在放=True，停着=False，读不到=None（按钮写「播放/暂停」）
+music = {'on': None}  # 正在放=True，停着=False，读不到=None（播放、暂停两个图标并排）
 wake = threading.Event()    # 按了播放键就叫醒主循环，不等下一个 5 秒
 
 
@@ -237,7 +237,7 @@ def tapped(id):
         if lock['since']: lock['since'] = time.time()
         wake.set()
     elif locked(): return False     # 锁屏时点卡片、按钮都不管用
-    else: threading.Thread(target=press if id in (*APPS, 'play') else reveal, args=(id,), daemon=True).start()
+    else: threading.Thread(target=press if id in (*APPS, *MEDIA) else reveal, args=(id,), daemon=True).start()
     return True
 
 
@@ -331,14 +331,19 @@ def reveal(sid):
 
 APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music'}
 
+MEDIA = {'play': 2, 'next': 4}      # 等于按键盘上的播放/暂停键、下一首键
+
 
 def press(key):
-    """底部按钮。App：不在前面就调出来，已经在前面就收起。播放/暂停：等于按键盘上的播放键。"""
-    if key == 'play' and subprocess.run(['pgrep', '-f', 'NeteaseMusic.app/Contents/MacOS'], stdout=subprocess.DEVNULL).returncode:
+    """底部按钮。App：不在前面就调出来，已经在前面就收起。播放/暂停、下一首见 MEDIA。"""
+    if key in MEDIA and subprocess.run(['pgrep', '-f', 'NeteaseMusic.app/Contents/MacOS'], stdout=subprocess.DEVNULL).returncode:
         subprocess.run(['open', '-b', APPS['music']])   # 网易云没开时，播放键会把苹果的「音乐」叫出来，所以先开网易云
-    elif key == 'play':
-        ctypes.CDLL('/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote').MRMediaRemoteSendCommand(2, None)
-        time.sleep(0.8)     # 等播放器真的停下或放起来，再去读
+    elif key in MEDIA:
+        ctypes.CDLL('/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote').MRMediaRemoteSendCommand(MEDIA[key], None)
+        want = key == 'next' or not music['on']
+        for _ in range(10):     # 等播放器真的停下或放起来（换歌要加载一两秒），再去出图
+            time.sleep(0.3)
+            if playing() == want: break
         wake.set()
     else:
         app = APPS[key]
