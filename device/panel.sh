@@ -9,6 +9,8 @@ MAC=http://192.168.15.201:8015
 FONT=$D/clock.ttf
 LOG=/tmp/riki.log
 POWER=/sys/devices/system/wario_charger/wario_charger0
+# 面板用不到的系统程序：启动时关掉，看书时开回来；x 一关，系统屏保也就画不出来，休眠时留着小龙
+JOBS="cmd appmgrd archive cron demd dpmd dynconfig perfd phd rcm stackdumpd tmd todo wifid x"
 cd /
 
 if [ "$1" = book ]; then
@@ -17,6 +19,7 @@ if [ "$1" = book ]; then
   pkill -f 'panel.sh tap'
   echo 1 > $POWER/allow_charging
   lipc-set-prop com.lab126.powerd preventScreenSaver 0
+  for j in $JOBS; do start $j; done
   start lab126_gui
   exit
 fi
@@ -76,6 +79,18 @@ battery() {  # 常年插着电，充到 80 就停、掉到 75 再充，防鼓包
   fi
 }
 
+light() {  # 拔了线关背光，插回来恢复原来的亮度
+  if [ "$CHG" = 1 ]; then
+    lipc-set-prop com.lab126.powerd wakeUp 1    # 睡着后插线只醒到屏保状态，不叫醒会再睡过去
+    [ -s $D/fl ] && lipc-set-prop com.lab126.powerd flIntensity "$(cat $D/fl)"
+  else
+    fl=$(lipc-get-prop com.lab126.powerd flIntensity)
+    [ "${fl:-0}" -gt 0 ] || return
+    [ "$fl" = "$(cat $D/fl 2>/dev/null)" ] || echo "$fl" > $D/fl
+    lipc-set-prop com.lab126.powerd flIntensity 0
+  fi
+}
+
 night() {  # 连不上 Mac：睡着的小龙。插着电就走时钟，拔了线不走，免得停在错的时间
   if [ "$SHOWN" != night ]; then
     [ -s $D/off.png ] && draw $D/off.png full
@@ -99,18 +114,22 @@ SHOWN=; V=; MISS=0; N=0; TAP=
 : > /tmp/riki.shown
 
 say start
+# 面板只走 USB，Wi-Fi 用不上，关掉省电
+[ "$(lipc-get-prop com.lab126.cmd wirelessEnable 2>/dev/null)" = 0 ] || lipc-set-prop com.lab126.cmd wirelessEnable 0 2>/dev/null
 net
 touch_on
 initctl status lab126_gui | grep -q running && { stop lab126_gui; say "gui stopped"; }
 # 开机进度条本来由系统界面就绪后关；我们提前接管，得自己关，等它退干净再画
 initctl status bootactions | grep -q running && { lipc-set-prop com.lab126.bootactions stop 1; sleep 2; say "进度条 $(initctl status bootactions)"; }
+for j in $JOBS; do stop $j 2>/dev/null; done; killall certmand 2>/dev/null
 [ -s $D/off.png ] && night
 
 while :; do
   CHG=$(cat $POWER/connected)    # 看线插没插；停充时 isCharging 也是 0，不能用
-  # 插着电不休眠；拔了线放它去睡，省电
-  lipc-set-prop com.lab126.powerd preventScreenSaver "${CHG:-0}"
+  # 插着电不休眠；拔了线放它去睡，省电。只在插拔那一下写，不每轮去动电源管理
+  [ "$CHG" = "$CHG0" ] || { lipc-set-prop com.lab126.powerd preventScreenSaver "${CHG:-0}"; light; CHG0=$CHG; }
   battery
+  [ "$CHG" = 1 ] || { night; sleep 30; continue; }    # 拔了线肯定连不上 Mac，不白找
   net
   touch_on
   if get v /tmp/kp.v; then

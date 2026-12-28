@@ -47,6 +47,8 @@ Mac 第一次可能会问要不要允许 python3 控制 iTerm，点允许（用�
 - 彻底卸载：`python3 device/ksh.py 'mntroot rw; rm /etc/upstart/riki.conf /etc/upstart/riki-usb.conf; mntroot ro; reboot'`，Mac 端 `sh install.sh uninstall`。
 - Kindle 会在 USB 网口上开一个**没有密码的 root telnet**，只监听 USB 那个地址，但插到谁的电脑上谁就能进。
 - 插着电时，电量到 80% 就停充，掉到 75% 再充，免得常年满电把电池撑鼓。停充时整机仍用 USB 供电。这是直接写充电芯片的开关，只在 PW3 上试过。
+- 面板启动时会关掉 Kindle 的 Wi-Fi 和用不到的系统程序（只关不删，切到看书时开回来）。
+- 拔了线：背光关掉，10 分钟后休眠，画面停在小龙；插回来自己醒、恢复背光。
 - 面板在系统主页出来之前就接管屏幕，所以越狱自带的 `emergency.sh` 救援脚本开机时不会运行。
 - 不要在越狱的 Kindle 上恢复出厂设置，越狱会没。
 - 每次画图会临时开一个无界面 Chrome，实测峰值约 280MB，几秒就退。`panel.py` 自己盯着：超过 800MB 会写在屏幕顶栏，没退干净的会结束掉，每天往 `/tmp/riki.log` 记一行最高值。
