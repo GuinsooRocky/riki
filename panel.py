@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Mac 端：读 Claude Code 会话状态 → 套 demo.html 的样子渲成图 → 只在 USB 网口上给 Kindle 取。
+"""Mac 端：读 Claude Code 会话状态 → 用 draw.py 画成图 → 只在 USB 网口上给 Kindle 取。
 
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import base64, ctypes, datetime, glob, hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+import ctypes, datetime, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
+import draw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
-CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 ADDR = ('192.168.15.201', 8015)
 KINDLE = '192.168.15.244'
 STUCK_MIN = 10      # 忙着、手上没活、这么久没新动静 → 可能卡住
@@ -17,9 +17,9 @@ DONE_KEEP_H = 3     # 停下来超过这么久就不再列
 DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变小龙时钟
 LOCK_MIN = 3        # Mac 锁屏这么久就进屏保；点一下屏保能看这么久面板
 CALM_SEC = 120      # 平时多久刷一次屏（墨水屏刷新次数有限）；会话状态变了不等，马上刷
-state = {'v': '', 'png': b'', 'off': b'', 'ok': 0}
-MEM_WARN = 800      # 画一次图超过这么多 MB，或自己超过 200MB，就在屏上写出来
-mem = {'peak': 0, 'n': 0, 'day': '', 'warn': ''}
+AWAY_SEC = 60       # Kindle 这么久没来取（它平时 8 秒取一次）就当没插，不画图
+state = {'v': '', 'png': b'', 'off': b'', 'ok': 0, 'kindle': 0}
+warn = ['']         # 自己占的内存超过 200MB 就写到屏上
 cards = {}          # 画面版本 → [[会话号, 左, 上, 右, 下]]，点 Kindle 时用来认是哪张卡
 
 
@@ -237,33 +237,32 @@ def tapped(id):
         if lock['since']: lock['since'] = time.time()
         wake.set()
     elif locked(): return False     # 锁屏时点卡片、按钮都不管用
-    else: threading.Thread(target=press if id in (*APPS, *MEDIA) else reveal, args=(id,), daemon=True).start()
+    elif id in (*APPS, *MEDIA):
+        # 墨水屏反应慢，容易以为没点上再点一下：同一个按钮上一下还没办完、或刚办完 1 秒内，不收
+        if time.time() < busy.get(id, 0): return False
+        busy[id] = time.time() + 15
+        threading.Thread(target=press, args=(id,), daemon=True).start()
+    else: threading.Thread(target=reveal, args=(id,), daemon=True).start()
     return True
+
+busy = {}   # 按钮 → 这个时刻之前再点不收
 
 
 PIC = f'{HERE}/saver.png'     # 自己的图，放了就代替小龙；不进仓库
 
 
 def looks():
-    """模板或自己的图变了，画面就要重画。"""
-    return [os.path.getmtime(f) for f in (f'{HERE}/demo.html', PIC) if os.path.exists(f)]
+    """自己的图变了，画面就要重画。"""
+    return os.path.exists(PIC) and os.path.getmtime(PIC)
 
 
 def page(rows, off=False, saver=False):
-    """拿 demo.html 当模板，把示例数据换成真的。全都完成有一会儿了 → 小龙时钟。"""
-    h = open(f'{HERE}/demo.html', encoding='utf8').read()
+    """要画的内容。全都完成有一会儿了 → 小龙。时间不上屏：免得只为走时钟隔两分钟重画一次。"""
     d = datetime.datetime.now()
     if off or saver or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
-    data = [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows]
-    # 先换时间日期，再塞会话内容，免得内容里的「13:20」被一起换掉。断线画面留空，由 Kindle 自己填
-    h = h.replace('13:20', '&nbsp;' if off else d.strftime('%H:%M'))
-    h = re.sub(r'\d+ 月 \d+ 日 周.', '&nbsp;' if off else
-               f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}', h)
-    pic = 'data:image/png;base64,' + base64.b64encode(open(PIC, 'rb').read()).decode() if not rows and os.path.exists(PIC) else ''
-    js = json.dumps([{'cap': '', 'list': data, 'pic': pic, 'off': off, 'lock': saver, 'warn': mem['warn'], 'playing': None if saver else music['on']}], ensure_ascii=False).replace('<', '\\u003c')
-    h, n = re.subn(r'const SCENES=\[.*?\}\];', lambda m: f'const SCENES={js};', h, count=1, flags=re.S)
-    if n != 1: raise ValueError('demo.html 里找不到 SCENES 示例数据')
-    return h.replace('</style>', 'figure.on{position:fixed;left:0;top:0;margin:0}</style>', 1)
+    return {'rows': [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows], 'off': off, 'lock': saver,
+            'warn': warn[0], 'playing': None if saver else music['on'],
+            'date': '' if off else f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}'}
 
 
 def footprint(pid):
@@ -273,46 +272,13 @@ def footprint(pid):
     return buf[9] if ok else 0
 
 
-def children(mark):
-    out = subprocess.run(['pgrep', '-f', mark], capture_output=True, text=True).stdout
-    return [int(p) for p in out.split()]
-
-
-def watch_memory(mark, done):
-    """画图期间盯着 Chrome 占多少；画完还没退的直接结束掉。每天往日志记一行，超了就上屏。"""
-    peak = 0
-    while not done.wait(0.1):
-        peak = max(peak, sum(footprint(p) for p in children(mark)) // 1_000_000)
-    time.sleep(2)
-    left = children(mark)
-    for p in left:
-        try: os.kill(p, 9)
-        except OSError: pass
-    shutil.rmtree(mark, ignore_errors=True)
-    me, day = footprint(os.getpid()) // 1_000_000, time.strftime('%m-%d')
-    if day != mem['day']:
-        if mem['day']: print(mem['day'], f"画图 {mem['n']} 次，单次最高 {mem['peak']}MB", flush=True)
-        mem.update(day=day, peak=0, n=0)
-    mem['n'] += 1
-    mem['peak'] = max(mem['peak'], peak)
-    mem['warn'] = f'画图占 {peak}MB' if peak > MEM_WARN else f'面板占 {me}MB' if me > 200 else ''
-    if mem['warn'] or left: print(time.strftime('%m-%d %T'), mem['warn'], f'没退干净 {len(left)} 个，已结束' if left else '', flush=True)
-
-
-def shoot(html):
-    """返回 (图, 每张卡的位置)。位置由页面用 console.log 报出来。"""
-    with tempfile.TemporaryDirectory(prefix='riki-', ignore_cleanup_errors=True) as t:
-        open(f'{t}/p.html', 'w', encoding='utf8').write(html)
-        done = threading.Event()
-        threading.Thread(target=watch_memory, args=(t, done), daemon=True).start()
-        try: r = subprocess.run([CHROME, '--enable-logging=stderr', '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--disable-component-update', '--disable-background-networking', '--use-mock-keychain', '--password-store=basic',
-                        f'--user-data-dir={t}/u', '--force-device-scale-factor=3', '--window-size=357,482',
-                        '--virtual-time-budget=1000', f'--screenshot={t}/p.png', f'file://{t}/p.html?shot=0'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25)
-        finally: done.set()
-        m = re.search(rb'riki-cards:(\[.*?\])!', r.stderr)
-        if not m: raise RuntimeError('页面没画出来')     # 保留上一张
-        return open(f'{t}/p.png', 'rb').read(), json.loads(m[1])
+def shoot(scene):
+    """返回 (图, 每张卡的位置)。"""
+    out = draw.render(pic=PIC if os.path.exists(PIC) else None, **scene)
+    me = footprint(os.getpid()) // 1_000_000
+    if me > 200 and not warn[0]: print(time.strftime('%m-%d %T'), f'面板占 {me}MB', flush=True)
+    warn[0] = f'面板占 {me}MB' if me > 200 else ''
+    return out
 
 
 def reveal(sid):
@@ -351,6 +317,7 @@ def press(key):
 var a = $.NSWorkspace.sharedWorkspace.frontmostApplication;
 a.bundleIdentifier.js == '{app}' ? (a.hide, 'hidden') : ''"""], capture_output=True, text=True, timeout=10)
         if 'hidden' not in r.stdout: subprocess.run(['open', '-b', app])
+    busy[key] = time.time() + 1
     print(time.strftime('%T'), '按了', key, flush=True)
 
 
@@ -361,6 +328,9 @@ class H(http.server.BaseHTTPRequestHandler):
         # 只给 Kindle 和本机；核 Host 防恶意网页借域名绕进来读屏幕内容
         if self.client_address[0] not in (KINDLE, ADDR[0]) or self.headers.get('Host') != f'{ADDR[0]}:{ADDR[1]}':
             return self.send_error(403)
+        if self.client_address[0] == KINDLE:
+            if time.time() - state['kindle'] > AWAY_SEC: wake.set()     # 刚插上：马上画，不等下一个 5 秒
+            state['kindle'] = time.time()
         m = re.fullmatch(r'/tap/(\w+)/(\d+)/(\d+)', self.path)
         hit = m and next((c for c in cards.get(m[1], []) if c[1] <= int(m[2]) <= c[3] and c[2] <= int(m[3]) <= c[4]), None)
         hit = hit and tapped(hit[0])
@@ -382,7 +352,7 @@ class H(http.server.BaseHTTPRequestHandler):
 def serve():
     while True:     # 网口随插拔出现/消失，绑不上就等
         try:
-            http.server.ThreadingHTTPServer(ADDR, H).serve_forever()
+            http.server.ThreadingHTTPServer(ADDR, H).serve_forever(None)    # 没人来取就一直睡，不用半秒醒一次
         except OSError:
             time.sleep(3)
 
@@ -391,7 +361,6 @@ LAST = os.path.join(tempfile.gettempdir(), 'riki-last')
 
 
 def main():
-    for d in glob.glob(tempfile.gettempdir() + '/riki-*/'): shutil.rmtree(d, ignore_errors=True)   # 上次画到一半留下的
     last = None
     try:    # 接着用上次的画面，重启时 Kindle 不断线、卡片也点得动
         state['png'], state['off'] = open(LAST + '.png', 'rb').read(), open(LAST + '-off.png', 'rb').read()
@@ -402,17 +371,21 @@ def main():
     threading.Thread(target=serve, daemon=True).start()
     seen = off = None
     while True:
+        if time.time() - state['kindle'] > AWAY_SEC:   # 没有 Kindle 来取，画了也没人看：一直睡到它来
+            wake.wait()
+            wake.clear()
+            continue
         try:
             rest = saver()
             rows, music['on'] = ([], None) if rest else (collect(), playing())
-            # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、模板；其余（时间、正在跑什么）等下一个 2 分钟
+            # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、自己的图；其余（过了几分钟、正在跑什么）等下一个 2 分钟
             now = (int(time.time() // CALM_SEC), looks(), rest, music['on'],
                    sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
             if now != seen:
-                html = page(rows if rest else in_tab_order(rows), saver=rest)
-                key = hashlib.md5(html.encode()).hexdigest()
+                scene = page(rows if rest else in_tab_order(rows), saver=rest)
+                key = hashlib.md5(json.dumps([scene, now[1]]).encode()).hexdigest()
                 if key != last:
-                    png, pos = shoot(html)
+                    png, pos = shoot(scene)
                     cards[key] = pos
                     for old in list(cards)[:-20]: del cards[old]
                     state['png'], state['v'] = png, key
@@ -421,11 +394,11 @@ def main():
                     json.dump([key, pos], open(LAST + '.json', 'w'))
                 seen = now
             state['ok'] = time.time()
-            if off != now[1]:   # 断线画面，模板变了才重画
+            if off != now[1]:   # 断线画面，自己的图变了才重画
                 state['off'] = shoot(page([], off=True))[0]
                 open(LAST + '-off.png', 'wb').write(state['off'])
                 off = now[1]
-        except Exception as e:      # 模板改坏或渲染失败：保留上一张，继续跑
+        except Exception as e:      # 画失败了：保留上一张，继续跑
             print(time.strftime('%T'), repr(e), flush=True)
         wake.wait(5)
         wake.clear()

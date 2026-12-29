@@ -6,7 +6,8 @@ L=com.guinsoo.riki; P="$HOME/Library/LaunchAgents/$L.plist"
 launchctl bootout "gui/$(id -u)/$L" 2>/dev/null || true
 [ "$1" = uninstall ] && { mv "$P" "$HOME/.Trash/"; echo "已卸载"; exit; }
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || { echo "需要 Python 3.10 以上"; exit 1; }
-[ -d "/Applications/Google Chrome.app" ] || { echo "需要先装 Google Chrome"; exit 1; }
+# 画图用 Pillow。装到用户目录；Homebrew 的 Python 要多加一个开关才肯装
+python3 -c "import PIL" 2>/dev/null || python3 -m pip install -q --user pillow 2>/dev/null || python3 -m pip install -q --user --break-system-packages pillow
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$P" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
