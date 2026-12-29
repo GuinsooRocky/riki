@@ -5,7 +5,8 @@
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/var/local/kmc/bin
 D=/var/local/riki
 IP=192.168.15.244
-MAC=http://192.168.15.201:8015
+MACIP=192.168.15.201
+MAC=http://$MACIP:8015
 LOG=/tmp/riki.log
 POWER=/sys/devices/system/wario_charger/wario_charger0
 # 面板用不到的系统程序：启动时关掉，看书时开回来；x 一关，系统屏保也就画不出来，休眠时留着小龙
@@ -58,6 +59,18 @@ net() {
   }
 }
 
+replug() {
+  # Mac 睡一觉醒来会一直当这块网卡是断的，要重新插一次才认；这里卸掉再装，等于软件拔插
+  # 只重启 usb0 不行：Mac 显示已连接，却拿不到地址
+  # Mac 睡着时（suspended=1）不动，免得吵醒它；ping 得通说明只是 Mac 端服务没开，也不动
+  [ "$(cat /sys/devices/platform/fsl-usb2-udc/gadget/suspended)" = 0 ] || return
+  ping -c 1 -W 2 $MACIP >/dev/null 2>&1 && return
+  say "Mac 不认网卡，重新连一次"
+  kill $(pidof udhcpd) 2>/dev/null
+  rmmod g_ether; sleep 1; net
+  RETRY=$((MISS + 8))
+}
+
 get() { wget -q -T 4 -O "$2" "$MAC/$1" 2>/dev/null && [ -s "$2" ]; }
 
 draw() {  # 大约每 20 次全闪一下，清掉残影
@@ -96,7 +109,7 @@ night() {  # 连不上 Mac：睡着的小龙
   SHOWN=night; : > /tmp/riki.shown
 }
 
-SHOWN=; V=; MISS=0; N=0; TAP=
+SHOWN=; V=; MISS=0; RETRY=3; N=0; TAP=
 : > /tmp/riki.shown
 
 say start
@@ -119,7 +132,7 @@ while :; do
   net
   touch_on
   if get v /tmp/kp.v; then
-    MISS=0
+    MISS=0; RETRY=3
     v=$(cat /tmp/kp.v)
     if [ "$SHOWN" != live ] || [ "$v" != "$V" ]; then
       if get p.png /tmp/kp.png; then
@@ -133,6 +146,7 @@ while :; do
   else
     MISS=$((MISS + 1))
     [ $MISS -ge 3 ] && night
+    [ $MISS -ge $RETRY ] && replug
   fi
   sleep 8
 done
