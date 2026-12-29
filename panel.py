@@ -4,7 +4,7 @@
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import ctypes, datetime, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
+import ctypes, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 import draw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -257,12 +257,10 @@ def looks():
 
 
 def page(rows, off=False, saver=False):
-    """要画的内容。全都完成有一会儿了 → 小龙。时间不上屏：免得只为走时钟隔两分钟重画一次。"""
-    d = datetime.datetime.now()
+    """要画的内容。全都完成有一会儿了 → 小龙。时间日期都不上屏：内容没变就不用重画。"""
     if off or saver or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
     return {'rows': [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows], 'off': off, 'lock': saver,
-            'warn': warn[0], 'playing': None if saver else music['on'],
-            'date': '' if off else f'{d.month} 月 {d.day} 日 周{"一二三四五六日"[d.weekday()]}'}
+            'warn': warn[0], 'playing': None if saver else music['on']}
 
 
 def footprint(pid):
@@ -336,9 +334,8 @@ class H(http.server.BaseHTTPRequestHandler):
         hit = hit and tapped(hit[0])
         # 太久没成功出图就不报版本号，让 Kindle 自己切到睡着的小龙，别停在旧时间上
         v = state['v'] if time.time() - state['ok'] < 180 else ''
-        body = {'/v': v.encode(), '/p.png': state['png'], '/off.png': state['off'],
-                '/t': str(int(time.time() + datetime.datetime.now().astimezone().utcoffset().total_seconds())).encode()}.get(self.path)
-        if self.path in ('/panel.sh', '/riki.conf', '/riki-usb.conf', '/clock.ttf'):
+        body = {'/v': v.encode(), '/p.png': state['png'], '/off.png': state['off']}.get(self.path)
+        if self.path in ('/panel.sh', '/riki.conf', '/riki-usb.conf'):
             body = open(f'{HERE}/device{self.path}', 'rb').read()
         if hit: body = b'ok'
         self.send_response(200 if body else 404)

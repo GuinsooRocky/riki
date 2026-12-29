@@ -3,7 +3,7 @@
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 S=/mnt/us/riki; D=/var/local/riki
 mkdir -p $D
-for f in panel.sh clock.ttf riki.conf riki-usb.conf; do
+for f in panel.sh riki.conf riki-usb.conf; do
   [ -s $S/$f ] || { echo "缺 $f"; exit 1; }
   cp $S/$f $D/$f
 done

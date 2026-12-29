@@ -3,9 +3,9 @@
 cd "$(dirname "$0")"
 python3 ksh.py '
 D=/var/local/riki; U=http://192.168.15.201:8015; mkdir -p $D
-for f in panel.sh clock.ttf riki.conf riki-usb.conf; do wget -q -O $D/$f.new $U/$f && [ -s $D/$f.new ] || { echo "下载 $f 失败"; exit 1; }; done
+for f in panel.sh riki.conf riki-usb.conf; do wget -q -O $D/$f.new $U/$f && [ -s $D/$f.new ] || { echo "下载 $f 失败"; exit 1; }; done
 sh -n $D/panel.sh.new || exit 1
-for f in panel.sh clock.ttf riki.conf riki-usb.conf; do mv $D/$f.new $D/$f; done
+for f in panel.sh riki.conf riki-usb.conf; do mv $D/$f.new $D/$f; done
 for c in riki.conf riki-usb.conf; do
   cmp -s $D/$c /etc/upstart/$c || { mntroot rw >/dev/null 2>&1; cp $D/$c /etc/upstart/$c; sync; mntroot ro >/dev/null 2>&1; }
 done

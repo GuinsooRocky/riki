@@ -204,9 +204,9 @@ def card(d, x, top, h):
     text(d, 337, y + 18, kids, 0, anchor='r')
 
 
-def render(rows, off=False, lock=False, warn='', playing=None, date='', pic=None):
+def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
     """返回 (PNG, [[会话号或按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认卡用。
-    off = 没连上 Mac（日期留空，Kindle 自己填）；lock = 屏保；rows 为空 = 小龙。"""
+    off = 没连上 Mac；lock = 屏保；rows 为空 = 小龙。"""
     im = Image.new('L', (W * U, H * U), 255)
     d = ImageDraw.Draw(im)
     d.fontmode = '1'    # 字不描灰边，墨水屏上更清楚
@@ -245,8 +245,7 @@ def render(rows, off=False, lock=False, warn='', playing=None, date='', pic=None
     else:
         art = dragon() if pic is None else ImageOps.fit(Image.open(pic).convert('L'), (342 * U, 228 * U)).point(lambda v: min(255, round(v * 1.04)))
         said = bottom - (22 if off or lock else 12) - 28
-        y = (20 + said - 10 - 228 - 34) / 2 + 34
-        text(d, W / 2, y - 34, date, 0, 24, 28, 'm')    # 没连上时留空，Kindle 自己在这个位置填（panel.sh 的 night）
+        y = (20 + said - 10 - 228) / 2
         im.paste(art, (px((W - 342) / 2), px(y)))
         text(d, W / 2, said, '未连接' if off else '已锁屏' if lock else warn or '空闲', 0, 24, 28, 'm')
         if lock: pos.append(['saver', 0, 0, W * U, H * U])
@@ -280,4 +279,4 @@ if __name__ == '__main__':
         ('没连上', dict(rows=[], off=True)),
     ]
     for i, (name, sc) in enumerate(scenes):
-        open(f'{sys.argv[1]}/{i}-{name}.png', 'wb').write(render(date='12 月 25 日 周五', **sc)[0])
+        open(f'{sys.argv[1]}/{i}-{name}.png', 'wb').write(render(**sc)[0])

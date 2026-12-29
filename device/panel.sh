@@ -6,7 +6,6 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/var/local/kmc/bin
 D=/var/local/riki
 IP=192.168.15.244
 MAC=http://192.168.15.201:8015
-FONT=$D/clock.ttf
 LOG=/tmp/riki.log
 POWER=/sys/devices/system/wario_charger/wario_charger0
 # 面板用不到的系统程序：启动时关掉，看书时开回来；x 一关，系统屏保也就画不出来，休眠时留着小龙
@@ -91,19 +90,10 @@ light() {  # 拔了线关背光，插回来恢复原来的亮度
   fi
 }
 
-night() {  # 连不上 Mac：睡着的小龙。插着电就写上日期，拔了线不写，免得停在错的日子
-  if [ "$SHOWN" != night ]; then
-    [ -s $D/off.png ] && draw $D/off.png full
-    SHOWN=night; DAY=; : > /tmp/riki.shown
-  fi
-  if [ "$CHG" = 1 ]; then
-    now=$(($(date +%s) + $(cat $D/offset 2>/dev/null || echo 0)))
-    w=$(date -u -d @$now +%u | sed 's/1/一/;s/2/二/;s/3/三/;s/4/四/;s/5/五/;s/6/六/;s/7/日/')
-    d="$(date -u -d @$now +%m | sed 's/^0//') 月 $(date -u -d @$now +%d | sed 's/^0//') 日 周$w"
-    [ "$d" = "$DAY" ] && return
-    DAY=$d
-    fbink -q -m -t regular=$FONT,px=72,top=276,padding=HORIZONTAL "$d"
-  fi
+night() {  # 连不上 Mac：睡着的小龙
+  [ "$SHOWN" = night ] && return
+  [ -s $D/off.png ] && draw $D/off.png full
+  SHOWN=night; : > /tmp/riki.shown
 }
 
 SHOWN=; V=; MISS=0; N=0; TAP=
@@ -136,12 +126,8 @@ while :; do
         : > /tmp/riki.shown     # 换图这一两秒不认点击，免得点到旧位置的卡
         [ "$SHOWN" = live ] && draw /tmp/kp.png || draw /tmp/kp.png full
         SHOWN=live; V=$v; echo $v > /tmp/riki.shown
-        # 顺手备好断线画面和时差；变了才写，少磨闪存
+        # 顺手备好断线画面；变了才写，少磨闪存
         get off.png /tmp/kp.off && ! cmp -s /tmp/kp.off $D/off.png && cp /tmp/kp.off $D/off.png
-        get t /tmp/kp.t && {
-          o=$(($(cat /tmp/kp.t) - $(date +%s))); o0=$(cat $D/offset 2>/dev/null || echo 999999)
-          [ $((o - o0)) -gt 5 ] || [ $((o0 - o)) -gt 5 ] && echo $o > $D/offset
-        }
       fi
     fi
   else
