@@ -91,22 +91,18 @@ light() {  # 拔了线关背光，插回来恢复原来的亮度
   fi
 }
 
-night() {  # 连不上 Mac：睡着的小龙。插着电就走时钟，拔了线不走，免得停在错的时间
+night() {  # 连不上 Mac：睡着的小龙。插着电就写上日期，拔了线不写，免得停在错的日子
   if [ "$SHOWN" != night ]; then
     [ -s $D/off.png ] && draw $D/off.png full
-    SHOWN=night; MIN=; : > /tmp/riki.shown
+    SHOWN=night; DAY=; : > /tmp/riki.shown
   fi
   if [ "$CHG" = 1 ]; then
     now=$(($(date +%s) + $(cat $D/offset 2>/dev/null || echo 0)))
-    m=$(date -u -d @$now +%H:%M)
-    [ "$m" = "$MIN" ] && return
-    [ -n "$MIN" ] && case $m in *[13579]) return;; esac    # 时钟 2 分钟走一次，省屏
-    [ -n "$MIN" ] && case $m in *:00) draw $D/off.png full;; esac    # 每小时全闪一次清残影
-    MIN=$m
     w=$(date -u -d @$now +%u | sed 's/1/一/;s/2/二/;s/3/三/;s/4/四/;s/5/五/;s/6/六/;s/7/日/')
     d="$(date -u -d @$now +%m | sed 's/^0//') 月 $(date -u -d @$now +%d | sed 's/^0//') 日 周$w"
-    fbink -q -m -t regular=$FONT,px=288,top=78,padding=HORIZONTAL "$m"
-    fbink -q -m -t regular=$FONT,px=72,top=372,padding=HORIZONTAL "$d"
+    [ "$d" = "$DAY" ] && return
+    DAY=$d
+    fbink -q -m -t regular=$FONT,px=72,top=276,padding=HORIZONTAL "$d"
   fi
 }
 

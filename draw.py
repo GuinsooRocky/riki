@@ -206,7 +206,7 @@ def card(d, x, top, h):
 
 def render(rows, off=False, lock=False, warn='', playing=None, date='', pic=None):
     """返回 (PNG, [[会话号或按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认卡用。
-    off = 没连上 Mac（时间日期留空，Kindle 自己填）；lock = 屏保；rows 为空 = 小龙。"""
+    off = 没连上 Mac（日期留空，Kindle 自己填）；lock = 屏保；rows 为空 = 小龙。"""
     im = Image.new('L', (W * U, H * U), 255)
     d = ImageDraw.Draw(im)
     d.fontmode = '1'    # 字不描灰边，墨水屏上更清楚
@@ -245,11 +245,8 @@ def render(rows, off=False, lock=False, warn='', playing=None, date='', pic=None
     else:
         art = dragon() if pic is None else ImageOps.fit(Image.open(pic).convert('L'), (342 * U, 228 * U)).point(lambda v: min(255, round(v * 1.04)))
         said = bottom - (22 if off or lock else 12) - 28
-        if off:     # Kindle 会在固定位置填时间和日期，图的位置不能动
-            y = 156
-        else:
-            y = (20 + said - 10 - 228 - 34) / 2 + 34
-            text(d, W / 2, y - 34, date, 0, 24, 28, 'm')
+        y = (20 + said - 10 - 228 - 34) / 2 + 34
+        text(d, W / 2, y - 34, date, 0, 24, 28, 'm')    # 没连上时留空，Kindle 自己在这个位置填（panel.sh 的 night）
         im.paste(art, (px((W - 342) / 2), px(y)))
         text(d, W / 2, said, '未连接' if off else '已锁屏' if lock else warn or '空闲', 0, 24, 28, 'm')
         if lock: pos.append(['saver', 0, 0, W * U, H * U])
