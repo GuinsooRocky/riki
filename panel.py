@@ -20,7 +20,7 @@ CALM_SEC = 120      # 平时多久刷一次屏（墨水屏刷新次数有限）�
 AWAY_SEC = 60       # Kindle 这么久没来取（它平时 8 秒取一次）就当没插，不画图
 state = {'v': '', 'png': b'', 'off': b'', 'ok': 0, 'kindle': 0}
 warn = ['']         # 自己占的内存超过 200MB 就写到屏上
-cards = {}          # 画面版本 → [[会话号, 左, 上, 右, 下]]，点 Kindle 时用来认是哪张卡
+cards = {}          # 画面版本 → [[按钮名, 左, 上, 右, 下]]，点 Kindle 时用来认是哪个按钮
 
 
 def tail_events(path, size=300_000, side=False):
@@ -236,13 +236,12 @@ def tapped(id):
     if id == 'saver':
         if lock['since']: lock['since'] = time.time()
         wake.set()
-    elif locked(): return False     # 锁屏时点卡片、按钮都不管用
-    elif id in (*APPS, *MEDIA):
+    elif locked(): return False     # 锁屏时点按钮不管用
+    else:
         # 墨水屏反应慢，容易以为没点上再点一下：同一个按钮上一下还没办完、或刚办完 1 秒内，不收
         if time.time() < busy.get(id, 0): return False
         busy[id] = time.time() + 15
         threading.Thread(target=press, args=(id,), daemon=True).start()
-    else: threading.Thread(target=reveal, args=(id,), daemon=True).start()
     return True
 
 busy = {}   # 按钮 → 这个时刻之前再点不收
@@ -259,7 +258,7 @@ def looks():
 def page(rows, off=False, saver=False):
     """要画的内容。全都完成有一会儿了 → 小龙。时间日期都不上屏：内容没变就不用重画。"""
     if off or saver or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
-    return {'rows': [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'id')} for r in rows], 'off': off, 'lock': saver,
+    return {'rows': [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids')} for r in rows], 'off': off, 'lock': saver,
             'warn': warn[0], 'playing': None if saver else music['on']}
 
 
@@ -277,20 +276,6 @@ def shoot(scene):
     if me > 200 and not warn[0]: print(time.strftime('%m-%d %T'), f'面板占 {me}MB', flush=True)
     warn[0] = f'面板占 {me}MB' if me > 200 else ''
     return out
-
-
-def reveal(sid):
-    """把这个会话的 iTerm 标签页切到前面。"""
-    for f in glob.glob(f'{HOME}/.claude/sessions/*.json'):
-        try:
-            s = json.load(open(f))
-        except (OSError, ValueError):
-            continue
-        if s.get('sessionId') != sid: continue
-        env = subprocess.run(['ps', 'eww', '-o', 'command=', '-p', str(s['pid'])], capture_output=True, text=True).stdout
-        m = re.search(r'\bITERM_SESSION_ID=([\w:-]+)', env)
-        if m: subprocess.run(['open', f'iterm2:reveal?sessionid={m[1]}'])
-        print(time.strftime('%T'), '点了', s.get('name'), '→', m[1] if m else '不在 iTerm 里', flush=True)
 
 
 APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music'}
@@ -359,7 +344,7 @@ LAST = os.path.join(tempfile.gettempdir(), 'riki-last')
 
 def main():
     last = None
-    try:    # 接着用上次的画面，重启时 Kindle 不断线、卡片也点得动
+    try:    # 接着用上次的画面，重启时 Kindle 不断线、按钮也点得动
         state['png'], state['off'] = open(LAST + '.png', 'rb').read(), open(LAST + '-off.png', 'rb').read()
         last, cards[last] = json.load(open(LAST + '.json'))
         state['v'], state['ok'] = last, time.time()

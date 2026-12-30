@@ -205,13 +205,13 @@ def card(d, x, top, h):
 
 
 def group(d, name, st, rows, top, h):
-    """会话太多时的一张汇总卡：几个、都是谁（两列三行）。返回每个名字的点击位置。"""
+    """会话太多时的一张汇总卡：几个、都是谁（两列三行）。"""
     dark = rows and st != 'run'
     ink, kids = 255 if dark else 0, sum(r.get('kids') or 0 for r in rows) if st == 'run' else 0
     box = px(8), px(top), px(349) - 1, px(top + h) - 1
     if dark: d.rectangle(box, fill=0)
     else: d.rectangle(box, outline=0, width=2 * U)
-    y, pos = top + (h - 100) / 2, []
+    y = top + (h - 100) / 2
     icon(d, st, 22, y + 7, ink)
     text(d, 43, y, f'{len(rows)} 个{name}', ink, 24, 28)
     if kids: text(d, 335, y + 5, f'{kids} 个子 agent', ink, anchor='r')
@@ -219,13 +219,11 @@ def group(d, name, st, rows, top, h):
     for i, r in enumerate(show):
         x, cy = 22 + i % 2 * 160, y + 34 + i // 2 * 22
         text(d, x, cy, fit(r['name'], 150), ink, line=22)
-        pos.append([r.get('id') or r['name'], px(x - 8), px(cy), px(x + 152), px(cy + 22) - 1])
     if len(show) < len(rows): text(d, 182, y + 78, f'等 {len(rows)} 个', ink, line=22)
-    return pos
 
 
 def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
-    """返回 (PNG, [[会话号或按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认卡用。
+    """返回 (PNG, [[按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认按钮用。
     off = 没连上 Mac；lock = 屏保；rows 为空 = 小龙。"""
     im = Image.new('L', (W * U, H * U), 255)
     d = ImageDraw.Draw(im)
@@ -249,14 +247,13 @@ def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
         d.rectangle((0, px(35), W * U, px(38) - 1), fill=0)
         if many:
             h = (bottom - 60) / 3
-            for i, (name, st, g) in enumerate(groups): pos += group(d, name, st, g, 44 + i * (h + 5), h)
+            for i, (name, st, g) in enumerate(groups): group(d, name, st, g, 44 + i * (h + 5), h)
         else:   # 顺序 = iTerm 标签页的顺序。大卡高度跟正文走：1 行 68，2 行 86
             show = [dict(r, lines=wrap(r['text'], 313)) for r in rows]
             want = [[86 if len(x['lines']) > 1 else 68, 56] if ORDER[x['st']] < 2 else [58, 46] for x in show]
             y = 44
             for x, h in zip(show, squeeze(want, bottom - 50 - 5 * (len(want) - 1))):
                 card(d, x, y, h)
-                pos.append([x.get('id') or x['name'], px(8), px(y), px(349), px(y + h)])
                 y += h + 5
     else:
         art = dragon() if pic is None else ImageOps.fit(Image.open(pic).convert('L'), (342 * U, 228 * U)).point(lambda v: min(255, round(v * 1.04)))
