@@ -13,7 +13,7 @@ KEYS = ['wechat', 'music', 'play', 'next']
 # 控制台（横屏 482×357）：左边 App 大块，右边一条音乐遥控。按钮名、图标放大几倍、左、上、宽、高
 PAD = [('wechat', 3, 8, 8, 168, 196), ('feishu', 3, 181, 8, 168, 196),
        ('music', 2, 8, 209, 81, 140), ('paseo', 2, 94, 209, 82, 140), ('snip', 2, 181, 209, 82, 140), ('lich', 2, 268, 209, 81, 140),
-       ('prev', 1, 354, 8, 58, 96), ('next', 1, 417, 8, 57, 96), ('quiet', 1, 354, 109, 58, 95), ('loud', 1, 417, 109, 57, 95),
+       ('prev', 2, 354, 8, 58, 96), ('next', 2, 417, 8, 57, 96), ('quiet', 2, 354, 109, 58, 95), ('loud', 2, 417, 109, 57, 95),
        ('play', 2, 354, 209, 120, 140)]
 NOTCH = 129, 0, 99, 53      # 微信、飞书中间让出来放「监控台」的缺口：左、上、宽、高
 ORDER = {'wait': 0, 'err': 0, 'done': 1, 'stuck': 2, 'run': 3}
@@ -79,7 +79,8 @@ def pen(*lines):   # 28×28 格，用一格粗的线连起来
     return grid(lambda x, y: im.getpixel((x, y)), 28)
 
 
-HORN = [(3, 10), (8, 10), (14, 4), (14, 23), (8, 17), (3, 17), (3, 10)]
+HORN = [(4, 11), (8, 11), (13, 6), (13, 22), (8, 17), (4, 17), (4, 11)]
+def skip(x, y): return 7 <= y <= 21 and (5 <= x <= 5 + jr(min(y - 7, 21 - y) * 1.6) or 19 <= x <= 22)     # 下一首，窄一点，放大两倍用
 
 
 # 状态图标 14×14 格；按钮 28×28 格：对话气泡、音符、播放、暂停、下一首、上一首、播放/暂停、音量小大、纸飞机、终端、截图
@@ -97,10 +98,11 @@ ICON = {
     'play': hollow(lambda x, y: tri(x, y, 7)),
     'pause': hollow(lambda x, y: bar(x, y, 6, 6) or bar(x, y, 16, 6)),
     'next': hollow(lambda x, y: tri(x, y, 3) or bar(x, y, 21, 4)),
-    'prev': hollow(lambda x, y: tri(27 - x, y, 3) or bar(27 - x, y, 21, 4)),
+    'skip': hollow(skip),
+    'prev': hollow(lambda x, y: skip(27 - x, y)),
     'both': hollow(lambda x, y: tri(x, y, 0) or bar(x, y, 18, 4) or bar(x, y, 24, 4)),
-    'quiet': pen(HORN, [(18, 13), (25, 13)]),
-    'loud': pen(HORN, [(18, 13), (24, 13)], [(21, 10), (21, 16)]),
+    'quiet': pen(HORN, [(17, 14), (23, 14)]),
+    'loud': pen(HORN, [(17, 14), (23, 14)], [(20, 11), (20, 17)]),
     'feishu': pen([(3, 13), (25, 3), (17, 24), (12, 16), (3, 13)], [(12, 16), (25, 3)]),
     'paseo': pen([(4, 4), (23, 4), (25, 6), (25, 21), (23, 23), (4, 23), (2, 21), (2, 6), (4, 4)], [(7, 9), (11, 13), (7, 17)], [(14, 17), (20, 17)]),
     'lich': hollow(lambda x, y: 3 <= x <= 8 and 3 <= y <= 24 and (x, y) not in ((3, 3), (8, 3), (3, 24)) or 3 < x <= 24 and 19 <= y <= 24 and (x, y) not in ((24, 19), (24, 24))
@@ -277,7 +279,7 @@ def pad():
     for k, n, x, y, w, h in PAD:
         big = n == 3
         frame(im, x, y, w, h, 3, 2, NOTCH if big else None)
-        icon(d, 'both' if k == 'play' else k, x + w / 2 - 14 * n, y + h / 2 - 14 * n + 8 * big, 0, n)     # 上面缺了角，图标往下放一点
+        icon(d, {'play': 'both', 'next': 'skip'}.get(k, k), x + w / 2 - 14 * n, y + h / 2 - 14 * n + 8 * big, 0, n)     # 上面缺了角，图标往下放一点
         pos.append([k, px(x), px(y), px(x + w), px(y + h)])
     out = io.BytesIO()
     im.transpose(Image.Transpose.ROTATE_90).save(out, 'PNG')
