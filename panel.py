@@ -4,7 +4,7 @@
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import ctypes, glob, hashlib, http.server, json, os, re, subprocess, sys, tempfile, threading, time
+import ctypes, glob, hashlib, http.server, json, os, re, subprocess, sys, threading, time
 import draw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +18,8 @@ DONE_STAY_MIN = 10  # 全都完成了，也先留这么久再变小龙
 LOCK_MIN = 3        # Mac 锁屏这么久就进屏保；点一下屏保能看这么久面板
 CALM_SEC = 120      # 平时多久刷一次屏（墨水屏刷新次数有限）；会话状态变了不等，马上刷
 AWAY_SEC = 60       # Kindle 这么久没来取（它平时 8 秒取一次）就当没插，不画图
-state = {'v': '', 'png': b'', 'off': b'', 'ok': 0, 'kindle': 0}
+state = {'v': '', 'png': b'', 'off': b'', 'ok': 0, 'kindle': -AWAY_SEC}     # ok、kindle 用 time.monotonic()：Mac 睡着的时间不算
+ctl = [True]        # 在控制台（不看会话、不重画）还是监控台。刚开机、刚插上 USB 都先是控制台
 warn = ['']         # 自己占的内存超过 200MB 就写到屏上
 cards = {}          # 画面版本 → [[按钮名, 左, 上, 右, 下]]，点 Kindle 时用来认是哪个按钮
 
@@ -236,9 +237,12 @@ def tapped(id):
     if id == 'saver':
         if lock['since']: lock['since'] = time.time()
         wake.set()
-    elif locked(): return False     # 锁屏时点按钮不管用
+    elif id in ('desk', 'watch'):    # 认准去哪个台，连点两下也不会又切回来
+        ctl[0] = id == 'desk'
+        wake.set()
+    elif locked(): return False     # 锁屏时可以切台，别的按钮不管用
     else:
-        # 墨水屏反应慢，容易以为没点上再点一下：同一个按钮上一下还没办完、或刚办完 1 秒内，不收
+        # 墨水屏反应慢，容易以为没点上再点一下：同一个按钮上一下还没办完、或刚办完半秒内，不收
         if time.time() < busy.get(id, 0): return False
         busy[id] = time.time() + 15
         threading.Thread(target=press, args=(id,), daemon=True).start()
@@ -278,29 +282,40 @@ def shoot(scene):
     return out
 
 
-APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music'}
+APPS = {'wechat': 'com.tencent.xinWeChat', 'music': 'com.netease.163music', 'feishu': 'com.electron.lark', 'paseo': 'sh.paseo.desktop', 'lich': 'com.lengmo.lich'}
 
-MEDIA = {'play': 2, 'next': 4}      # 等于按键盘上的播放/暂停键、下一首键
+MEDIA = {'play': 2, 'next': 4, 'prev': 5}      # 等于按键盘上的播放/暂停、下一首、上一首键
+VOLUME = {'quiet': -6, 'loud': 6}   # 音量每次加减多少，满格 100
 
 
 def press(key):
-    """底部按钮。App：不在前面就调出来，已经在前面就收起。播放/暂停、下一首见 MEDIA。"""
-    if key in MEDIA and subprocess.run(['pgrep', '-f', 'NeteaseMusic.app/Contents/MacOS'], stdout=subprocess.DEVNULL).returncode:
+    """按钮。App：不在前面就调出来，已经在前面就收起。播放、切歌见 MEDIA。"""
+    if key in VOLUME:
+        subprocess.run(['osascript', '-e', f'set volume output volume (output volume of (get volume settings)) + ({VOLUME[key]})'], timeout=10)
+    elif key == 'snip': subprocess.run(['/Applications/Snipaste.app/Contents/MacOS/Snipaste', 'snip'], timeout=10)
+    elif key in MEDIA and subprocess.run(['pgrep', '-f', 'NeteaseMusic.app/Contents/MacOS'], stdout=subprocess.DEVNULL).returncode:
         subprocess.run(['open', '-b', APPS['music']])   # 网易云没开时，播放键会把苹果的「音乐」叫出来，所以先开网易云
     elif key in MEDIA:
         ctypes.CDLL('/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote').MRMediaRemoteSendCommand(MEDIA[key], None)
-        want = key == 'next' or not music['on']
+        want = key != 'play' or not music['on']
         for _ in range(10):     # 等播放器真的停下或放起来（换歌要加载一两秒），再去出图
+            if ctl[0]: break    # 控制台不显示放没放
             time.sleep(0.3)
             if playing() == want: break
         wake.set()
     else:
         app = APPS[key]
         r = subprocess.run(['osascript', '-l', 'JavaScript', '-e', f"""ObjC.import('AppKit');
-var a = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-a.bundleIdentifier.js == '{app}' ? (a.hide, 'hidden') : ''"""], capture_output=True, text=True, timeout=10)
-        if 'hidden' not in r.stdout: subprocess.run(['open', '-b', app])
-    busy[key] = time.time() + 1
+var all = $.NSWorkspace.sharedWorkspace.runningApplications.js, a = all.find(a => a.bundleIdentifier.js == '{app}');
+var dev = a ? null : all.find(a => a.localizedName.js == '{key}' && a.activationPolicy == 0);
+a = a || dev;
+a && a.active ? (a.hide, 'done') : dev ? dev.processIdentifier : ''"""], capture_output=True, text=True, timeout=10)
+        if r.stdout.strip().isdigit():      # 没打包的开发版没有包名，open 叫不动，按进程号调到前面
+            front, psn = ctypes.CDLL('/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices'), (ctypes.c_uint32 * 2)()
+            front.GetProcessForPID(int(r.stdout), psn)
+            front.SetFrontProcessWithOptions(psn, 0)
+        elif 'done' not in r.stdout: subprocess.run(['open', '-b', app])
+    busy[key] = 0 if key in VOLUME else time.time() + 0.5   # 音量要能连着点
     print(time.strftime('%T'), '按了', key, flush=True)
 
 
@@ -312,13 +327,15 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.client_address[0] not in (KINDLE, ADDR[0]) or self.headers.get('Host') != f'{ADDR[0]}:{ADDR[1]}':
             return self.send_error(403)
         if self.client_address[0] == KINDLE:
-            if time.time() - state['kindle'] > AWAY_SEC: wake.set()     # 刚插上：马上画，不等下一个 5 秒
-            state['kindle'] = time.time()
+            if time.monotonic() - state['kindle'] > AWAY_SEC:     # 刚插上：先是控制台，马上换
+                ctl[0] = True
+                wake.set()
+            state['kindle'] = time.monotonic()
         m = re.fullmatch(r'/tap/(\w+)/(\d+)/(\d+)', self.path)
         hit = m and next((c for c in cards.get(m[1], []) if c[1] <= int(m[2]) <= c[3] and c[2] <= int(m[3]) <= c[4]), None)
         hit = hit and tapped(hit[0])
         # 太久没成功出图就不报版本号，让 Kindle 自己切到睡着的小龙，别停在旧时间上
-        v = state['v'] if time.time() - state['ok'] < 180 else ''
+        v = state['v'] if time.monotonic() - state['ok'] < 180 else ''
         body = {'/v': v.encode(), '/p.png': state['png'], '/off.png': state['off']}.get(self.path)
         if self.path in ('/panel.sh', '/riki.conf', '/riki-usb.conf'):
             body = open(f'{HERE}/device{self.path}', 'rb').read()
@@ -339,50 +356,52 @@ def serve():
             time.sleep(3)
 
 
-LAST = os.path.join(tempfile.gettempdir(), 'riki-last')
+def show(key, png, pos):
+    """换成这张给 Kindle 取。"""
+    cards.pop(key, None)
+    cards[key] = pos
+    for old in list(cards)[:-20]: del cards[old]
+    state['png'], state['v'] = png, key
 
 
 def main():
-    last = None
-    try:    # 接着用上次的画面，重启时 Kindle 不断线、按钮也点得动
-        state['png'], state['off'] = open(LAST + '.png', 'rb').read(), open(LAST + '-off.png', 'rb').read()
-        last, cards[last] = json.load(open(LAST + '.json'))
-        state['v'], state['ok'] = last, time.time()
-    except (OSError, ValueError, TypeError):
-        last = None
+    desk = draw.pad()       # 控制台是固定的一张，只画这一次
+    desk = hashlib.md5(desk[0]).hexdigest(), *desk
+    show(*desk)
+    off = looks()
+    state['off'] = shoot(page([], off=True))[0]
+    state['ok'] = time.monotonic()
     threading.Thread(target=serve, daemon=True).start()
-    seen = off = None
+    seen = None
     while True:
-        if time.time() - state['kindle'] > AWAY_SEC:   # 没有 Kindle 来取，画了也没人看：一直睡到它来
+        if time.monotonic() - state['kindle'] > AWAY_SEC:   # 没有 Kindle 来取，画了也没人看：一直睡到它来
             wake.wait()
             wake.clear()
+            state['ok'] = time.monotonic()
             continue
+        rest = False
         try:
-            rest = saver()
-            rows, music['on'] = ([], None) if rest else (collect(), playing())
-            # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、自己的图；其余（过了几分钟、正在跑什么）等下一个 2 分钟
-            now = (int(time.time() // CALM_SEC), looks(), rest, music['on'],
-                   sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
-            if now != seen:
-                scene = page(rows if rest else in_tab_order(rows), saver=rest)
-                key = hashlib.md5(json.dumps([scene, now[1]]).encode()).hexdigest()
-                if key != last:
-                    png, pos = shoot(scene)
-                    cards[key] = pos
-                    for old in list(cards)[:-20]: del cards[old]
-                    state['png'], state['v'] = png, key
-                    last = key
-                    open(LAST + '.png', 'wb').write(png)
-                    json.dump([key, pos], open(LAST + '.json', 'w'))
-                seen = now
-            state['ok'] = time.time()
-            if off != now[1]:   # 断线画面，自己的图变了才重画
+            rest = saver()      # 两个台锁屏久了都进屏保；解锁后 ctl 没变，自然回到原来那台
+            if ctl[0] and not rest:
+                if state['v'] != desk[0]: show(*desk)
+                seen = None
+            else:
+                rows, music['on'] = ([], None) if rest else (collect(), playing())
+                # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、自己的图；其余（过了几分钟、正在跑什么）等下一个 2 分钟
+                now = (int(time.time() // CALM_SEC), looks(), rest, music['on'],
+                       sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
+                if now != seen:
+                    scene = page(rows if rest else in_tab_order(rows), saver=rest)
+                    key = hashlib.md5(json.dumps([scene, now[1]]).encode()).hexdigest()
+                    if key != state['v']: show(key, *shoot(scene))
+                    seen = now
+            state['ok'] = time.monotonic()
+            if off != looks():      # 断线画面，自己的图变了才重画
                 state['off'] = shoot(page([], off=True))[0]
-                open(LAST + '-off.png', 'wb').write(state['off'])
-                off = now[1]
+                off = looks()
         except Exception as e:      # 画失败了：保留上一张，继续跑
             print(time.strftime('%T'), repr(e), flush=True)
-        wake.wait(5)
+        wake.wait(30 if ctl[0] and not rest else 5)     # 控制台只看锁没锁屏，不用勤
         wake.clear()
 
 

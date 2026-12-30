@@ -4,12 +4,18 @@
 draw.py D  把各种情况的样图画到目录 D，改样子时对着看
 """
 import io, math, os, re, sys
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 U = 3
 W, H = 357, 482
 KEYS = ['wechat', 'music', 'play', 'next']
+# 控制台（横屏 482×357）：左边 App 大块，右边一条音乐遥控。按钮名、图标放大几倍、左、上、宽、高
+PAD = [('wechat', 3, 8, 8, 168, 196), ('feishu', 3, 181, 8, 168, 196),
+       ('music', 2, 8, 209, 81, 140), ('paseo', 2, 94, 209, 82, 140), ('snip', 2, 181, 209, 82, 140), ('lich', 2, 268, 209, 81, 140),
+       ('prev', 1, 354, 8, 58, 96), ('next', 1, 417, 8, 57, 96), ('quiet', 1, 354, 109, 58, 95), ('loud', 1, 417, 109, 57, 95),
+       ('play', 2, 354, 209, 120, 140)]
+NOTCH = 129, 0, 99, 53      # 微信、飞书中间让出来放「监控台」的缺口：左、上、宽、高
 ORDER = {'wait': 0, 'err': 0, 'done': 1, 'stuck': 2, 'run': 3}
 NO_START = '，。！？、；：）」』】》…,.!?;:)'      # 这些标点不放行首
 fonts = {}
@@ -67,7 +73,16 @@ def bar(x, y, l, w): return 5 <= y <= 23 and l <= x < l + w
 def oval(x, y, cx, cy, rx, ry): return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
 
 
-# 状态图标 14×14 格；底部按钮 28×28 格：对话气泡、音符、播放、暂停、下一首
+def pen(*lines):   # 28×28 格，用一格粗的线连起来
+    im = Image.new('1', (28, 28))
+    for l in lines: ImageDraw.Draw(im).line(l, fill=1)
+    return grid(lambda x, y: im.getpixel((x, y)), 28)
+
+
+HORN = [(3, 10), (8, 10), (14, 4), (14, 23), (8, 17), (3, 17), (3, 10)]
+
+
+# 状态图标 14×14 格；按钮 28×28 格：对话气泡、音符、播放、暂停、下一首、上一首、播放/暂停、音量小大、纸飞机、终端、截图
 ICON = {
     'wait': ['.############.', '##############', '#####....#####', '####..##..####', '########..####', '#######..#####', '######..######', '##############', '######..######', '##############', '.############.', '...####.......', '...###........', '...##.........'],
     'done': ['..............', '..............', '............##', '...........###', '..........###.', '.........###..', '##......###...', '###....###....', '.###..###.....', '..######......', '...####.......', '....##........', '..............', '..............'],
@@ -82,14 +97,23 @@ ICON = {
     'play': hollow(lambda x, y: tri(x, y, 7)),
     'pause': hollow(lambda x, y: bar(x, y, 6, 6) or bar(x, y, 16, 6)),
     'next': hollow(lambda x, y: tri(x, y, 3) or bar(x, y, 21, 4)),
+    'prev': hollow(lambda x, y: tri(27 - x, y, 3) or bar(27 - x, y, 21, 4)),
+    'both': hollow(lambda x, y: tri(x, y, 0) or bar(x, y, 18, 4) or bar(x, y, 24, 4)),
+    'quiet': pen(HORN, [(18, 13), (25, 13)]),
+    'loud': pen(HORN, [(18, 13), (24, 13)], [(21, 10), (21, 16)]),
+    'feishu': pen([(3, 13), (25, 3), (17, 24), (12, 16), (3, 13)], [(12, 16), (25, 3)]),
+    'paseo': pen([(4, 4), (23, 4), (25, 6), (25, 21), (23, 23), (4, 23), (2, 21), (2, 6), (4, 4)], [(7, 9), (11, 13), (7, 17)], [(14, 17), (20, 17)]),
+    'lich': hollow(lambda x, y: 3 <= x <= 8 and 3 <= y <= 24 and (x, y) not in ((3, 3), (8, 3), (3, 24)) or 3 < x <= 24 and 19 <= y <= 24 and (x, y) not in ((24, 19), (24, 24))
+                   or 12 <= x <= 24 and 4 <= y <= 7 and (x not in (12, 24) or 5 <= y <= 6) or 12 <= x <= 21 and 11 <= y <= 14 and (x not in (12, 21) or 12 <= y <= 13)),
+    'snip': pen([(5, 3), (23, 3), (23, 24), (14, 17), (5, 24), (5, 3)], [(14, 3), (14, 17)], [(5, 11), (23, 11)]),
 }
 
 
-def icon(d, name, x, y, fill):
-    x, y = px(x), px(y)
+def icon(d, name, x, y, fill, k=1):
+    x, y, u = px(x), px(y), U * k     # k = 放大几倍
     for j, r in enumerate(ICON[name]):
         for i, c in enumerate(r):
-            if c == '#': d.rectangle((x + i * U, y + j * U, x + i * U + U - 1, y + j * U + U - 1), fill=fill)
+            if c == '#': d.rectangle((x + i * u, y + j * u, x + i * u + u - 1, y + j * u + u - 1), fill=fill)
 
 
 def dragon():
@@ -222,6 +246,44 @@ def group(d, name, st, rows, top, h):
     if len(show) < len(rows): text(d, 182, y + 78, f'等 {len(rows)} 个', ink, line=22)
 
 
+def grow(m, n, pick=ImageChops.lighter):
+    """整块往外长 n 格；pick=darker 是往里缩。"""
+    for _ in range(n):
+        m = pick(pick(pick(ImageChops.offset(m, 1, 0), ImageChops.offset(m, -1, 0)), pick(ImageChops.offset(m, 0, 1), ImageChops.offset(m, 0, -1))), m)
+    return m
+
+
+def frame(im, x, y, w, h, cut, t, hole=None):
+    """四角各切掉一点的框，线粗 t 格；hole = 从里面挖掉的一块。"""
+    m = Image.new('L', (im.width // U, im.height // U))
+    d = ImageDraw.Draw(m)
+    d.rectangle((x, y, x + w - 1, y + h - 1), fill=255)
+    if hole: d.rectangle((hole[0], hole[1], hole[0] + hole[2] - 1, hole[1] + hole[3] - 1), fill=0)
+    m = grow(grow(m, cut, ImageChops.darker), cut)      # 切外角
+    m = grow(grow(m, cut), cut, ImageChops.darker)      # 填里角
+    m = ImageChops.subtract(m, grow(m, t, ImageChops.darker))
+    im.paste(0, (0, 0, m.width * U, m.height * U), m.resize((m.width * U, m.height * U), Image.Resampling.NEAREST))
+
+
+def pad():
+    """控制台，固定的一张。返回同 render；人横着看（插线那头朝左），图和位置都转成 Kindle 的竖屏。"""
+    im = Image.new('L', (H * U, W * U), 255)
+    d = ImageDraw.Draw(im)
+    d.fontmode = '1'
+    x, y, w, h = NOTCH
+    pos = [['watch', px(x), px(y), px(x + w), px(y + h)]]
+    frame(im, x + 5, 8, w - 10, h - 13, 3, 2)
+    text(d, x + w / 2, 14, '监控台', 0, 24, 28, 'm')
+    for k, n, x, y, w, h in PAD:
+        big = n == 3
+        frame(im, x, y, w, h, 3, 2, NOTCH if big else None)
+        icon(d, 'both' if k == 'play' else k, x + w / 2 - 14 * n, y + h / 2 - 14 * n + 8 * big, 0, n)     # 上面缺了角，图标往下放一点
+        pos.append([k, px(x), px(y), px(x + w), px(y + h)])
+    out = io.BytesIO()
+    im.transpose(Image.Transpose.ROTATE_90).save(out, 'PNG')
+    return out.getvalue(), [[k, t, H * U - r, b, H * U - l] for k, l, t, r, b in pos]
+
+
 def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
     """返回 (PNG, [[按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认按钮用。
     off = 没连上 Mac；lock = 屏保；rows 为空 = 小龙。"""
@@ -243,7 +305,7 @@ def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
                 icon(d, st, x, 10.5, 0)
                 text(d, x + 19, 8.5, str(len(g)), 0)
                 x += 19 + width(str(len(g))) + 14
-        text(d, 347, 8.5, warn, 0, anchor='r')
+        text(d, 267, 8.5, warn, 0, anchor='r')
         d.rectangle((0, px(35), W * U, px(38) - 1), fill=0)
         if many:
             h = (bottom - 60) / 3
@@ -256,13 +318,19 @@ def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
                 card(d, x, y, h)
                 y += h + 5
     else:
+        if keys:
+            text(d, 10, 8.5, '监控台', 0)
+            d.rectangle((0, px(35), W * U, px(38) - 1), fill=0)
         art = dragon() if pic is None else ImageOps.fit(Image.open(pic).convert('L'), (342 * U, 228 * U)).point(lambda v: min(255, round(v * 1.04)))
         said = bottom - (22 if off or lock else 12) - 28
-        y = (20 + said - 10 - 228) / 2
+        y = ((58 if keys else 20) + said - 10 - 228) / 2
         im.paste(art, (px((W - 342) / 2), px(y)))
         text(d, W / 2, said, '未连接' if off else '已锁屏' if lock else warn or '空闲', 0, 24, 28, 'm')
         if lock: pos.append(['saver', 0, 0, W * U, H * U])
     if keys:
+        frame(im, W - 80, 5, 72, 25, 2, 1)      # 右上角切到控制台，点击的地方比框大一圈
+        text(d, W - 44, 8.5, '控制台', 0, anchor='m')
+        pos.append(['desk', px(W - 100), 0, px(W), px(40)])
         d.rectangle((0, px(436), W * U, px(439) - 1), fill=0)
         for i, k in enumerate(KEYS):
             l, r = W / 4 * i, W / 4 * (i + 1)
@@ -291,5 +359,6 @@ if __name__ == '__main__':
         ('屏保', dict(rows=[], lock=True)),
         ('没连上', dict(rows=[], off=True)),
     ]
+    open(f'{sys.argv[1]}/控制台.png', 'wb').write(pad()[0])
     for i, (name, sc) in enumerate(scenes):
         open(f'{sys.argv[1]}/{i}-{name}.png', 'wb').write(render(**sc)[0])
