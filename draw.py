@@ -204,6 +204,26 @@ def card(d, x, top, h):
     text(d, 337, y + 18, kids, 0, anchor='r')
 
 
+def group(d, name, st, rows, top, h):
+    """会话太多时的一张汇总卡：几个、都是谁（两列三行）。返回每个名字的点击位置。"""
+    dark = rows and st != 'run'
+    ink, kids = 255 if dark else 0, sum(r.get('kids') or 0 for r in rows) if st == 'run' else 0
+    box = px(8), px(top), px(349) - 1, px(top + h) - 1
+    if dark: d.rectangle(box, fill=0)
+    else: d.rectangle(box, outline=0, width=2 * U)
+    y, pos = top + (h - 100) / 2, []
+    icon(d, st, 22, y + 7, ink)
+    text(d, 43, y, f'{len(rows)} 个{name}', ink, 24, 28)
+    if kids: text(d, 335, y + 5, f'{kids} 个子 agent', ink, anchor='r')
+    show = rows if len(rows) <= 6 else rows[:5]
+    for i, r in enumerate(show):
+        x, cy = 22 + i % 2 * 160, y + 34 + i // 2 * 22
+        text(d, x, cy, fit(r['name'], 150), ink, line=22)
+        pos.append([r.get('id') or r['name'], px(x - 8), px(cy), px(x + 152), px(cy + 22) - 1])
+    if len(show) < len(rows): text(d, 182, y + 78, f'等 {len(rows)} 个', ink, line=22)
+    return pos
+
+
 def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
     """返回 (PNG, [[会话号或按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认卡用。
     off = 没连上 Mac；lock = 屏保；rows 为空 = 小龙。"""
@@ -214,34 +234,30 @@ def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
     bottom, pos = H - (46 if keys else 0), []
     if rows:
         # 顶栏：等你几个、完成几个、在跑几个
-        need = sum(r['st'] in ('wait', 'err') for r in rows)
-        busy = sum(r['st'] in ('run', 'stuck') for r in rows)
+        groups = [('等你', 'wait', [r for r in rows if r['st'] in ('wait', 'err')]), ('完成', 'done', [r for r in rows if r['st'] == 'done']),
+                  ('在跑', 'run', [r for r in rows if r['st'] in ('run', 'stuck')])]
+        # 大卡至少 56 高，小卡 46，间隔 5。放不下就不一张张列，改成等你、完成、在跑三张汇总卡
+        many = sum((56 if ORDER[r['st']] < 2 else 46) + 5 for r in rows) - 5 > bottom - 50
         x = 10
-        for name, n in (('wait', need), ('done', len(rows) - need - busy), ('run', busy)):
-            icon(d, name, x, 10.5, 0)
-            text(d, x + 19, 8.5, str(n), 0)
-            x += 19 + width(str(n)) + 14
+        if many: text(d, x, 8.5, f'共 {len(rows)} 个会话', 0)
+        else:
+            for _, st, g in groups:
+                icon(d, st, x, 10.5, 0)
+                text(d, x + 19, 8.5, str(len(g)), 0)
+                x += 19 + width(str(len(g))) + 14
         text(d, 347, 8.5, warn, 0, anchor='r')
         d.rectangle((0, px(35), W * U, px(38) - 1), fill=0)
-        # 顺序 = iTerm 标签页的顺序。放不下时先留等你的，再留完成的；大卡至少 56 高，小卡 46，间隔 5
-        keep, h = set(), 0
-        for i in sorted(range(len(rows)), key=lambda i: ORDER[rows[i]['st']]):
-            h += (56 if ORDER[rows[i]['st']] < 2 else 46) + 5
-            if h > 364: break
-            keep.add(i)
-        show = [dict(rows[i], lines=wrap(rows[i]['text'], 313)) for i in sorted(keep)]
-        # 大卡高度跟正文走：1 行 68，2 行 86
-        want = [[86 if len(x['lines']) > 1 else 68, 56] if ORDER[x['st']] < 2 else [58, 46] for x in show]
-        more = len(rows) - len(show)
-        if more: want.append([18, 18])
-        y = 44
-        for x, h in zip(show + [None] * bool(more), squeeze(want, bottom - 50 - 5 * (len(want) - 1))):
-            if x:
+        if many:
+            h = (bottom - 60) / 3
+            for i, (name, st, g) in enumerate(groups): pos += group(d, name, st, g, 44 + i * (h + 5), h)
+        else:   # 顺序 = iTerm 标签页的顺序。大卡高度跟正文走：1 行 68，2 行 86
+            show = [dict(r, lines=wrap(r['text'], 313)) for r in rows]
+            want = [[86 if len(x['lines']) > 1 else 68, 56] if ORDER[x['st']] < 2 else [58, 46] for x in show]
+            y = 44
+            for x, h in zip(show, squeeze(want, bottom - 50 - 5 * (len(want) - 1))):
                 card(d, x, y, h)
                 pos.append([x.get('id') or x['name'], px(8), px(y), px(349), px(y + h)])
-            else:
-                text(d, W / 2, y, f'还有 {more} 个没列出', 0, anchor='m')
-            y += h + 5
+                y += h + 5
     else:
         art = dragon() if pic is None else ImageOps.fit(Image.open(pic).convert('L'), (342 * U, 228 * U)).point(lambda v: min(255, round(v * 1.04)))
         said = bottom - (22 if off or lock else 12) - 28
@@ -272,7 +288,7 @@ if __name__ == '__main__':
         ('2个会话1个等你', dict(rows=[W1, R1])),
         ('有一个报错', dict(rows=[E1, D1, R2], playing=True)),
         ('6个会话', dict(rows=[R1, W2, R2, D1, W1, S1], playing=True)),
-        ('9个放不下', dict(rows=[R1, W2, R2, D1, W1, S1, R3, s('run', 'docs', '搜索资料', 7), s('run', 'cli', '改 README.md', 2)])),
+        ('9个放不下变三张汇总卡', dict(rows=[R1, W2, R2, D1, W1, S1, R3, s('run', 'docs', '搜索资料', 7), s('run', 'cli', '改 README.md', 2)])),
         ('都不用管', dict(rows=[R1, R2, D1])),
         ('空闲', dict(rows=[], playing=False)),
         ('屏保', dict(rows=[], lock=True)),
