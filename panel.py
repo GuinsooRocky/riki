@@ -70,7 +70,8 @@ def first_line(text):
 
 
 def asking(text):
-    """最后三行里在问用户的那一句；没在问返回空。"""
+    """最后三行里在问用户的那一句；没在问返回空。引用块是替用户起草、发给别人的话，不算。"""
+    text = re.sub(r'^\s*>.*$', '', text, flags=re.M)
     for l in reversed(plain(text)[-3:]):
         for part in reversed(re.findall(r'[^。！？?!]*[。！？?!]?', l)):
             if re.search(r'[？?]$', part): return part.strip()
