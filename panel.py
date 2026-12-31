@@ -4,7 +4,7 @@
 panel.py           常驻
 panel.py --once D  只渲一次，图放到目录 D（不需要 Kindle）
 """
-import ctypes, glob, hashlib, http.server, json, os, re, subprocess, sys, threading, time
+import ctypes, functools, glob, hashlib, http.server, json, os, re, subprocess, sys, threading, time
 import draw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,7 +95,7 @@ def running_kids(session_jsonl, now):
 
 
 def read_session(s, now):
-    """返回 {st,name,text,min}；不该列出来的返回 None。"""
+    """返回 {st,name,text,min}；不该列出来的返回 None。text 只有等你、出错才有，别的状态屏上不写。"""
     name = s.get('name') or os.path.basename(s.get('cwd', '')) or '会话'
     since = (s.get('statusUpdatedAt') or s.get('updatedAt') or 0) / 1000
     st, mtime, kids = s.get('status'), since, 0
@@ -128,24 +128,31 @@ def read_session(s, now):
     for b in opened.values():
         if b['name'] in ('AskUserQuestion', 'ExitPlanMode'):
             q = ((b.get('input') or {}).get('questions') or [{}])[0].get('question') or '方案写好了，等你点头'
-            return row('wait', '问你：' + q, mtime)
+            return row('wait', q, mtime)
     if st == 'waiting':
-        return row('wait', '要你确认：' + (tool or s.get('waitingFor') or ''), since)
+        return row('wait', tool or s.get('waitingFor') or '', since)
     if st == 'busy' or st is None and now - mtime < 60:
         t = (s.get('promptedAt') or since * 1000) / 1000
         quiet = int((now - max(mtime, since)) // 60)
-        if quiet < STUCK_MIN or kids: return row('run', tool or '正在想', t)
-        if first: return row('run', f'{tool}，已 {quiet} min', t)
-        return row('stuck', f'{quiet} min 没动静', t)
+        return row('run' if quiet < STUCK_MIN or kids or first else 'stuck', '', t)
     if st is None or not said:      # 没登记状态又没在动，或刚开还没说过话
         return None
     old = now - since > DONE_KEEP_H * 3600
     # 话说完了：出错、在问你的先报，哪怕子 agent 或后台命令（shell）还没跑完
     if failed and not old: return row('err', first_line(said), since)
     q = asking(said)
-    if q and not old: return row('wait', '问你：' + q, since)
-    if kids or st == 'shell': return row('run', first_line(said), (s.get('promptedAt') or since * 1000) / 1000)
-    return None if old else row('done', first_line(said), since)
+    if q and not old: return row('wait', q, since)
+    if kids or st == 'shell': return row('run', '', (s.get('promptedAt') or since * 1000) / 1000)
+    return None if old else row('done', '', since)
+
+
+@functools.lru_cache(200)
+def in_paseo(pid, born):
+    """往上查是谁启动的，查到 Paseo 就算。这个不会变，每个会话只查一次；born 用来认进程号有没有换人。"""
+    while pid not in ('', '0'):
+        pid, _, name = subprocess.run(['ps', '-o', 'ppid=,comm=', '-p', pid], capture_output=True, text=True).stdout.strip().partition(' ')
+        if os.path.basename(name.strip()).startswith('Paseo'): return True
+    return False
 
 
 def collect():
@@ -168,7 +175,7 @@ def collect():
         except Exception as e:      # 一个会话的记录古怪，只跳过它
             complain(f"跳过会话 {s.get('name')}：{e!r}")
             continue
-        if r: out.append({**r, 'tty': tty})
+        if r: out.append({**r, 'tty': tty, 'paseo': in_paseo(str(s['pid']), ' '.join(born))})
     return out
 
 
@@ -263,7 +270,7 @@ def looks():
 def page(rows, off=False, saver=False):
     """要画的内容。全都完成有一会儿了 → 小龙。时间日期都不上屏：内容没变就不用重画。"""
     if off or saver or all(r['st'] == 'done' and r['min'] >= DONE_STAY_MIN for r in rows): rows = []
-    return {'rows': [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids')} for r in rows], 'off': off, 'lock': saver,
+    return {'rows': [{k: r[k] for k in ('st', 'name', 'text', 'min', 'kids', 'paseo')} for r in rows], 'off': off, 'lock': saver,
             'warn': warn[0], 'playing': None if saver else music['on']}
 
 
@@ -388,9 +395,9 @@ def main():
                 seen = None
             else:
                 rows, music['on'] = ([], None) if rest else (collect(), playing())
-                # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错/完成的内容、自己的图；其余（过了几分钟、正在跑什么）等下一个 2 分钟
+                # 这些变了就马上刷：进出屏保、放没放音乐、会话增减、状态、等你/出错的内容、自己的图；其余（过了几分钟、几个子 agent）等下一个 2 分钟
                 now = (int(time.time() // CALM_SEC), looks(), rest, music['on'],
-                       sorted((r['id'], r['st'], '' if r['st'] in ('run', 'stuck') else r['text']) for r in rows))
+                       sorted((r['id'], r['st'], r['text']) for r in rows))
                 if now != seen:
                     scene = page(rows if rest else in_tab_order(rows), saver=rest)
                     key = hashlib.md5(json.dumps([scene, now[1]]).encode()).hexdigest()

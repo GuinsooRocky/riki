@@ -1,5 +1,5 @@
 """把会话状态直接画成 Kindle 用的图，不经过浏览器。
-屏幕按 Paperwhite 3 的 1072×1448 画；下面的尺寸都按「格」写，1 格 = 3 个真实像素。
+屏幕按 Paperwhite 3 横放的 1448×1072 画；下面的尺寸都按「格」写，1 格 = 3 个真实像素。
 
 draw.py D  把各种情况的样图画到目录 D，改样子时对着看
 """
@@ -8,15 +8,16 @@ from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 U = 3
-W, H = 357, 482
+W, H = 482, 357     # 人横着看，插线那头朝左；出图时才转成 Kindle 的竖屏
+LEFT, SIDE = 44, 60     # 监控台左右两条各宽多少，外加 3 格粗线
+L, R = 53, 413          # 监控台中间放会话的地方，从哪到哪
 KEYS = ['wechat', 'music', 'play', 'next']
-# 控制台（横屏 482×357）：左边 App 大块，右边一条音乐遥控。按钮名、图标放大几倍、左、上、宽、高
+# 控制台：左边 App 大块，右边一条音乐遥控。按钮名、图标放大几倍、左、上、宽、高
 PAD = [('wechat', 3, 8, 8, 168, 196), ('feishu', 3, 181, 8, 168, 196),
        ('music', 2, 8, 209, 81, 140), ('paseo', 2, 94, 209, 82, 140), ('snip', 2, 181, 209, 82, 140), ('lich', 2, 268, 209, 81, 140),
        ('prev', 2, 354, 8, 58, 96), ('next', 2, 417, 8, 57, 96), ('quiet', 2, 354, 109, 58, 95), ('loud', 2, 417, 109, 57, 95),
        ('play', 2, 354, 209, 120, 140)]
 NOTCH = 129, 0, 99, 53      # 微信、飞书中间让出来放「监控台」的缺口：左、上、宽、高
-ORDER = {'wait': 0, 'err': 0, 'done': 1, 'stuck': 2, 'run': 3}
 NO_START = '，。！？、；：）」』】》…,.!?;:)'      # 这些标点不放行首
 fonts = {}
 
@@ -40,17 +41,18 @@ def text(d, x, top, s, fill, size=14, line=18, anchor='l'):
     d.text((px(x), math.floor(top * U + (line * U - up - down) / 2 + up + .5)), s, font=font(size), fill=fill, anchor=anchor + 's')
 
 
-def fit(s, w, size=14):
+def fit(s, w):
     """一行放不下就截短加省略号。"""
-    if width(s, size) <= w: return s
-    while s and width(s + '…', size) > w: s = s[:-1]
+    if width(s) <= w: return s
+    while s and width(s + '…') > w: s = s[:-1]
     return s + '…'
 
 
 def wrap(s, w):
     """按宽度折行：汉字逐字断，英文单词不拆。"""
     lines, cur = [], []
-    for t in re.findall(r'[!-~]+|.', s.replace('\n', ' ')):
+    words = re.findall(r'[!-~]+|.', s.replace('\n', ' '))
+    for t in (c for t in words for c in (t if width(t) > w else [t])):      # 比一行还长的英文只好拆开
         if cur and t != ' ' and width(''.join(cur) + t) > w:
             carry = [cur.pop()] if t in NO_START and len(cur) > 1 else []
             lines.append(''.join(cur).rstrip())
@@ -181,71 +183,63 @@ def dragon():
     return im
 
 
-def squeeze(items, room):
-    """items = [[想要的高度, 最矮]]。放不下就按比例压，压到最矮为止。"""
-    size, free = [None] * len(items), set(range(len(items)))
-    while free:
-        over = sum(items[i][0] for i in free) + sum(s for s in size if s is not None) - room
-        if over <= 0: break
-        total = sum(items[i][0] for i in free)
-        low = [i for i in free if items[i][0] - over * items[i][0] / total < items[i][1]]
-        if not low:
-            for i in free: size[i] = items[i][0] - over * items[i][0] / total
-            free = set()
-        for i in low:
-            size[i] = items[i][1]
-            free.discard(i)
-    return [items[i][0] if s is None else s for i, s in enumerate(size)]
+def merge(rows):
+    """Paseo 里的会话合成一张卡，排最后：几个在执行；有等你、出错的就先报那个。时间取最长的。"""
+    ps = [r for r in rows if r.get('paseo')]
+    if not ps: return rows
+    busy = [r for r in ps if r['st'] in ('run', 'stuck')]
+    top = max(ps, key=lambda r: (('done', 'stuck', 'run', 'wait', 'err').index(r['st']), r['min']))
+    mins = max(r['min'] for r in (busy if top in busy else [r for r in ps if r['st'] == top['st']]))
+    one = {**top, 'name': 'Paseo', 'min': mins, 'kids': sum(r.get('kids') or 0 for r in ps), 'note': f'{len(busy)} 个在执行' if busy else ''}
+    return [r for r in rows if not r.get('paseo')] + [one]
 
 
-def card(d, x, top, h):
-    st, mins = x['st'], f"{x['min']} min"
-    if st in ORDER and ORDER[st] < 2:     # 大卡：等你、出错、完成。黑底白字，正文最多 2 行
-        d.rectangle((px(8), px(top), px(349) - 1, px(top + h) - 1), fill=0)
-        need = st != 'done'
-        tw = 19 + width(mins) + (12 if need else 0)
-        lines = x['lines'][:2 if h >= 74 else 1]
-        if len(lines) < len(x['lines']): lines[-1] = fit(lines[-1] + '…', 313)
-        y = top + (h - 22 - 18 * len(lines)) / 2
-        text(d, 22, y, fit(x['name'], 305 - tw), 255)
-        if need: d.rectangle((px(335 - tw), px(y), px(335) - 1, px(y + 18) - 1), fill=255)
-        icon(d, st, 335 - tw + (6 if need else 0), y + 2, 0 if need else 255)
-        text(d, 335 - (6 if need else 0), y, mins, 0 if need else 255, anchor='r')
-        for i, l in enumerate(lines): text(d, 22, y + 22 + 18 * i, l, 255)
-        return
-    # 小卡：在跑、可能卡住（虚线框）。两行，各占一行不折
-    box = px(8), px(top), px(349) - 1, px(top + h) - 1
-    d.rectangle(box, outline=0, width=2 * U)
+def tile(d, x, left, top, w, h):
+    """格子：状态和时间、名字、子 agent；等你、出错的多写内容。"""
+    st, dark = x['st'], x['st'] in ('wait', 'err', 'done')
+    ink, right, bottom = 255 if dark else 0, left + w, top + h
+    box = px(left), px(top), px(right) - 1, px(bottom) - 1
+    if dark: d.rectangle(box, fill=0)
+    else: d.rectangle(box, outline=0, width=2 * U)
     if st == 'stuck':
-        for a in range(8 + 6, 349, 10):
-            for y0 in (top, top + h - 2): d.rectangle((px(a), px(y0), px(a + 4) - 1, px(y0 + 2) - 1), fill=255)
-        for b in range(math.ceil(top) + 6, math.floor(top + h) - 4, 10):
-            for x0 in (8, 347): d.rectangle((px(x0), px(b), px(x0 + 2) - 1, px(b + 4) - 1), fill=255)
-    y, tw = top + (h - 36) / 2, 19 + width(mins)
-    text(d, 20, y, fit(x['name'], 309 - tw), 0)
-    icon(d, st, 337 - tw, y + 2, 0)
-    text(d, 337, y, mins, 0, anchor='r')
-    kids = f"{x['kids']} 个子 agent" if x.get('kids') else ''
-    text(d, 20, y + 18, fit(x['text'], 309 - width(kids)), 0)
-    text(d, 337, y + 18, kids, 0, anchor='r')
+        for a in range(math.ceil(left) + 6, math.floor(right) - 4, 10):
+            for y0 in (top, bottom - 2): d.rectangle((px(a), px(y0), px(a + 4) - 1, px(y0 + 2) - 1), fill=255)
+        for b in range(math.ceil(top) + 6, math.floor(bottom) - 4, 10):
+            for x0 in (left, right - 2): d.rectangle((px(x0), px(b), px(x0 + 2) - 1, px(b + 4) - 1), fill=255)
+    room, l, y, mins = w - 20, left + 10, top + 8, f"{x['min']} min"
+    need = dark and st != 'done'
+    if need: d.rectangle((px(l), px(y), px(l + 31 + width(mins)) - 1, px(y + 18) - 1), fill=255)
+    icon(d, st, l + 6 * need, y + 2, 0 if need else ink)
+    text(d, l + 19 + 6 * need, y, mins, 0 if need else ink)
+    if x.get('kids'): text(d, l, bottom - 26, f"{x['kids']} 个子 agent", ink)
+
+    def put(s, y, n):
+        lines = wrap(s, room)
+        if len(lines) > n: lines = lines[:n - 1] + [fit(lines[n - 1] + '…', room)]
+        for i, t in enumerate(lines): text(d, l, y + 18 * i, t, ink)
+        return y + 18 * len(lines)
+    low = h < 150       # 排 3 行时格子矮，名字少写一行，留给内容
+    y = put(x['name'], y + 21, 2 if low and need else 3) + (1 if low else 4)
+    if x.get('note'): y = put(x['note'], y, 1)
+    if need: put(x['text'], y, int((bottom - 7 - 18 * bool(x.get('kids')) - y) // 18))     # 只有等你、出错的写内容
 
 
 def group(d, name, st, rows, top, h):
     """会话太多时的一张汇总卡：几个、都是谁（两列三行）。"""
     dark = rows and st != 'run'
     ink, kids = 255 if dark else 0, sum(r.get('kids') or 0 for r in rows) if st == 'run' else 0
-    box = px(8), px(top), px(349) - 1, px(top + h) - 1
+    box = px(L), px(top), px(R) - 1, px(top + h) - 1
     if dark: d.rectangle(box, fill=0)
     else: d.rectangle(box, outline=0, width=2 * U)
     y = top + (h - 100) / 2
-    icon(d, st, 22, y + 7, ink)
-    text(d, 43, y, f'{len(rows)} 个{name}', ink, 24, 28)
-    if kids: text(d, 335, y + 5, f'{kids} 个子 agent', ink, anchor='r')
+    icon(d, st, L + 14, y + 7, ink)
+    text(d, L + 35, y, f'{len(rows)} 个{name}', ink, 24, 28)
+    if kids: text(d, R - 14, y + 5, f'{kids} 个子 agent', ink, anchor='r')
     show = rows if len(rows) <= 6 else rows[:5]
     for i, r in enumerate(show):
-        x, cy = 22 + i % 2 * 160, y + 34 + i // 2 * 22
+        x, cy = L + 14 + i % 2 * 160, y + 34 + i // 2 * 22
         text(d, x, cy, fit(r['name'], 150), ink, line=22)
-    if len(show) < len(rows): text(d, 182, y + 78, f'等 {len(rows)} 个', ink, line=22)
+    if len(show) < len(rows): text(d, L + 174, y + 78, f'等 {len(rows)} 个', ink, line=22)
 
 
 def grow(m, n, pick=ImageChops.lighter):
@@ -267,9 +261,16 @@ def frame(im, x, y, w, h, cut, t, hole=None):
     im.paste(0, (0, 0, m.width * U, m.height * U), m.resize((m.width * U, m.height * U), Image.Resampling.NEAREST))
 
 
+def turned(im, pos):
+    """横着画好的图和按钮位置，转成 Kindle 的竖屏：(PNG, [[按钮名, 左, 上, 右, 下]])，位置是真实像素。"""
+    out = io.BytesIO()
+    im.transpose(Image.Transpose.ROTATE_90).save(out, 'PNG')
+    return out.getvalue(), [[k, t, W * U - r, b, W * U - l] for k, l, t, r, b in pos]
+
+
 def pad():
-    """控制台，固定的一张。返回同 render；人横着看（插线那头朝左），图和位置都转成 Kindle 的竖屏。"""
-    im = Image.new('L', (H * U, W * U), 255)
+    """控制台，固定的一张。返回同 render。"""
+    im = Image.new('L', (W * U, H * U), 255)
     d = ImageDraw.Draw(im)
     d.fontmode = '1'
     x, y, w, h = NOTCH
@@ -281,86 +282,70 @@ def pad():
         frame(im, x, y, w, h, 3, 2, NOTCH if big else None)
         icon(d, {'play': 'both', 'next': 'skip'}.get(k, k), x + w / 2 - 14 * n, y + h / 2 - 14 * n + 8 * big, 0, n)     # 上面缺了角，图标往下放一点
         pos.append([k, px(x), px(y), px(x + w), px(y + h)])
-    out = io.BytesIO()
-    im.transpose(Image.Transpose.ROTATE_90).save(out, 'PNG')
-    return out.getvalue(), [[k, t, H * U - r, b, H * U - l] for k, l, t, r, b in pos]
+    return turned(im, pos)
 
 
 def render(rows, off=False, lock=False, warn='', playing=None, pic=None):
-    """返回 (PNG, [[按钮名, 左, 上, 右, 下]])，位置是真实像素，点 Kindle 时认按钮用。
+    """监控台和小龙。返回 (PNG, 按钮位置)，点 Kindle 时认按钮用。
     off = 没连上 Mac；lock = 屏保；rows 为空 = 小龙。"""
     im = Image.new('L', (W * U, H * U), 255)
     d = ImageDraw.Draw(im)
     d.fontmode = '1'    # 字不描灰边，墨水屏上更清楚
-    keys = not (off or lock)
-    bottom, pos = H - (46 if keys else 0), []
+    keys, pos = not (off or lock), []
     if rows:
-        # 顶栏：等你几个、完成几个、在跑几个
+        # 左边一条：等你几个、完成几个、在跑几个
         groups = [('等你', 'wait', [r for r in rows if r['st'] in ('wait', 'err')]), ('完成', 'done', [r for r in rows if r['st'] == 'done']),
                   ('在跑', 'run', [r for r in rows if r['st'] in ('run', 'stuck')])]
-        # 大卡至少 56 高，小卡 46，间隔 5。放不下就不一张张列，改成等你、完成、在跑三张汇总卡
-        many = sum((56 if ORDER[r['st']] < 2 else 46) + 5 for r in rows) - 5 > bottom - 50
-        x = 10
-        if many: text(d, x, 8.5, f'共 {len(rows)} 个会话', 0)
-        else:
-            for _, st, g in groups:
-                icon(d, st, x, 10.5, 0)
-                text(d, x + 19, 8.5, str(len(g)), 0)
-                x += 19 + width(str(len(g))) + 14
-        text(d, 267, 8.5, warn, 0, anchor='r')
-        d.rectangle((0, px(35), W * U, px(38) - 1), fill=0)
-        if many:
-            h = (bottom - 60) / 3
-            for i, (name, st, g) in enumerate(groups): group(d, name, st, g, 44 + i * (h + 5), h)
-        else:   # 顺序 = iTerm 标签页的顺序。大卡高度跟正文走：1 行 68，2 行 86
-            show = [dict(r, lines=wrap(r['text'], 313)) for r in rows]
-            want = [[86 if len(x['lines']) > 1 else 68, 56] if ORDER[x['st']] < 2 else [58, 46] for x in show]
-            y = 44
-            for x, h in zip(show, squeeze(want, bottom - 50 - 5 * (len(want) - 1))):
-                card(d, x, y, h)
-                y += h + 5
+        for i, (_, st, g) in enumerate(groups):
+            icon(d, st, LEFT / 2 - 7, 14 + i * 52, 0)
+            text(d, LEFT / 2, 30 + i * 52, str(len(g)), 0, anchor='m')
+        cells = merge(rows)
+        if len(cells) > 9:      # 格子放不下，改成等你、完成、在跑三张汇总卡
+            h = (H - 26) / 3
+            for i, (name, st, g) in enumerate(groups): group(d, name, st, g, 8 + i * (h + 5), h)
+        else:       # 一行 3 个，先左后右；6 个以内排 2 行，7 到 9 个排 3 行
+            n = 2 if len(cells) <= 6 else 3
+            w, h = (R - L - 12) / 3, (H - 16 - 6 * (n - 1)) / n
+            for i, x in enumerate(cells): tile(d, x, L + i % 3 * (w + 6), 8 + i // 3 * (h + 6), w, h)
     else:
-        if keys:
-            text(d, 10, 8.5, '监控台', 0)
-            d.rectangle((0, px(35), W * U, px(38) - 1), fill=0)
         art = dragon() if pic is None else ImageOps.fit(Image.open(pic).convert('L'), (342 * U, 228 * U)).point(lambda v: min(255, round(v * 1.04)))
-        said = bottom - (22 if off or lock else 12) - 28
-        y = ((58 if keys else 20) + said - 10 - 228) / 2
-        im.paste(art, (px((W - 342) / 2), px(y)))
-        text(d, W / 2, said, '未连接' if off else '已锁屏' if lock else warn or '空闲', 0, 24, 28, 'm')
+        mid = (L + R) / 2 if keys else W / 2
+        im.paste(art, (px(mid - 171), px(35)))
+        text(d, mid, 283, '未连接' if off else '已锁屏' if lock else '空闲', 0, 24, 28, 'm')
         if lock: pos.append(['saver', 0, 0, W * U, H * U])
-    if keys:
-        frame(im, W - 80, 5, 72, 25, 2, 1)      # 右上角切到控制台，点击的地方比框大一圈
-        text(d, W - 44, 8.5, '控制台', 0, anchor='m')
-        pos.append(['desk', px(W - 100), 0, px(W), px(40)])
-        d.rectangle((0, px(436), W * U, px(439) - 1), fill=0)
+    if keys:        # 左下角切到控制台，右边一条四个按钮
+        for i, l in enumerate(wrap(warn, LEFT) if warn else []): text(d, LEFT / 2, 186 + 18 * i, l, 0, anchor='m')
+        for x in (LEFT, W - SIDE - 3): d.rectangle((px(x), 0, px(x + 3) - 1, H * U), fill=0)
+        q = H / 4
+        d.rectangle((0, px(q * 3), px(LEFT) - 1, px(q * 3 + 2) - 1), fill=0)
+        for i, c in enumerate('控制台'): text(d, LEFT / 2, q * 3.5 - 26 + 18 * i, c, 0, anchor='m')
+        pos.append(['desk', 0, px(q * 3), px(LEFT), H * U])
         for i, k in enumerate(KEYS):
-            l, r = W / 4 * i, W / 4 * (i + 1)
-            if i: d.rectangle((px(l), px(439), px(l + 2) - 1, H * U), fill=0)
-            icon(d, 'pause' if k == 'play' and playing else k, (l + (2 if i else 0) + r) / 2 - 14, 446.5, 0)
-            pos.append([k, px(l), px(439), px(r), px(482)])
-    out = io.BytesIO()
-    im.save(out, 'PNG')
-    return out.getvalue(), pos
+            if i: d.rectangle((px(W - SIDE), px(q * i), W * U, px(q * i + 2) - 1), fill=0)
+            icon(d, 'pause' if k == 'play' and playing else k, W - SIDE / 2 - 14, q * (i + .5) - 13, 0)
+            pos.append([k, px(W - SIDE), px(q * i), W * U, px(q * (i + 1))])
+    return turned(im, pos)
 
 
 if __name__ == '__main__':
-    s = lambda st, name, text, min, kids=0: {'st': st, 'name': name, 'text': text, 'min': min, 'kids': kids}
-    W1, W2 = s('wait', 'blog', '要你确认：运行 git push origin main', 6), s('wait', 'shop', '问你：这批改动分一个 PR 还是两个？', 2)
-    R1, R2, R3 = s('run', 'shop', '改 LoginForm.tsx', 4, 3), s('run', 'api', '跑测试', 11), s('run', 'game', '读 index.html', 1)
-    S1, D1, E1 = s('stuck', 'crawler', '抓网页，12 min 没动静', 19), s('done', 'site', '首页配色改好了，三个页面都换成新变量', 3), s('err', 'docs', '接口报错 529：服务繁忙', 5)
+    s = lambda st, name, min, text='', kids=0: {'st': st, 'name': name, 'text': text, 'min': min, 'kids': kids}
+    W1, W2 = s('wait', 'blog', 6, '运行 git push origin main'), s('wait', 'shop', 2, '这批改动分一个 PR 还是两个？')
+    W3 = s('wait', '草稿自动保存与恢复', 128, '离开编辑页时先不提示，把已出的结果记在草稿里，回来还能接着用；另外三处文案已经改好，等合并', 2)
+    R1, R2, R3, R4 = s('run', 'shop', 4, kids=3), s('run', 'api', 11), s('run', 'game', 1), s('run', 'a-very-long-session-name', 7, kids=12)
+    P1, P2 = [dict(s('run', n, m, kids=k), paseo=True) for n, m, k in (('app', 26, 0), ('web', 9, 2))]
+    P3 = dict(W1, paseo=True)
+    S1, D1, E1 = s('stuck', 'crawler', 19), s('done', 'site', 3), s('err', 'docs', 5, '接口报错 529：服务繁忙')
     scenes = [
-        ('1个会话', dict(rows=[W1])),
-        ('1个会话话长', dict(rows=[s('wait', '草稿自动保存与恢复', '问你：离开编辑页时先不提示，把已出的结果记在草稿里，回来还能接着用；另外三处文案已经改好，等合并', 2)])),
-        ('2个会话1个等你', dict(rows=[W1, R1])),
+        ('1个会话话长', dict(rows=[W3])),
         ('有一个报错', dict(rows=[E1, D1, R2], playing=True)),
         ('6个会话', dict(rows=[R1, W2, R2, D1, W1, S1], playing=True)),
-        ('9个放不下变三张汇总卡', dict(rows=[R1, W2, R2, D1, W1, S1, R3, s('run', 'docs', '搜索资料', 7), s('run', 'cli', '改 README.md', 2)])),
-        ('都不用管', dict(rows=[R1, R2, D1])),
+        ('Paseo两个在执行', dict(rows=[R1, W2, D1, P1, P2])),
+        ('Paseo有一个等你', dict(rows=[R1, W2, D1, P1, P2, P3])),
+        ('9个会话', dict(rows=[R1, W2, R2, D1, W1, S1, W3, R4, E1], warn='面板占 210MB')),
+        ('10个变三张汇总卡', dict(rows=[R1, W2, R2, D1, W1, S1, W3, R4, E1, R3])),
         ('空闲', dict(rows=[], playing=False)),
         ('屏保', dict(rows=[], lock=True)),
         ('没连上', dict(rows=[], off=True)),
     ]
-    open(f'{sys.argv[1]}/控制台.png', 'wb').write(pad()[0])
-    for i, (name, sc) in enumerate(scenes):
-        open(f'{sys.argv[1]}/{i}-{name}.png', 'wb').write(render(**sc)[0])
+    for name, (png, _) in [('控制台', pad())] + [(f'{i}-{n}', render(**sc)) for i, (n, sc) in enumerate(scenes)]:
+        Image.open(io.BytesIO(png)).transpose(Image.Transpose.ROTATE_270).save(f'{sys.argv[1]}/{name}.png')     # 样图转回横着，方便看
